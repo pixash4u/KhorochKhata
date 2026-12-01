@@ -47,4 +47,5 @@
     <string name="restore_action">রিস্টোর করুন (Restore)</string>
     <string name="last_backup_label">সর্বশেষ ব্যাকআপের তারিখ</string>
     <string name="google_web_client_id" translatable="false">168215351834-i5kf8p0cmbej4ku14m48n5nq59so8u99.apps.googleusercontent.com</string>
+    <string name="default_web_client_id" translatable="false">168215351834-i5kf8p0cmbej4ku14m48n5nq59so8u99.apps.googleusercontent.com</string>
 </resources>
