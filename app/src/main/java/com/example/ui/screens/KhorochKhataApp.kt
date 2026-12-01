@@ -1,0 +1,858 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.PieChart
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.ShoppingCart
+import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.PieChart
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.ShoppingCart
+import androidx.compose.material.icons.rounded.TaskAlt
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeFloatingActionButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.data.CategoryCatalog
+import com.example.data.ExpenseEntity
+import com.example.data.ShoppingItemEntity
+import com.example.ui.components.BudgetSetDialog
+import com.example.ui.components.DeleteConfirmDialog
+import com.example.ui.components.ExpenseEntrySheet
+import com.example.ui.components.NotificationPermissionDialog
+import com.example.ui.components.NotificationPermissionRationaleDialog
+import com.example.ui.components.ProfileAvatar
+import com.example.ui.components.ShoppingItemDialog
+import com.example.ui.components.WelcomeNamePromptDialog
+import com.example.ui.theme.KhorochKhataTheme
+import com.example.ui.theme.LocalAppLanguage
+import com.example.ui.theme.LocalAppStrings
+import com.example.ui.viewmodel.ExpenseTrackerViewModel
+import com.example.ui.viewmodel.PendingDrivePurpose
+import com.example.util.BengaliFormatters
+import com.example.util.ReminderNotificationHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+const val ROUTE_HOME = "home"
+const val ROUTE_SHOPPING = "shopping"
+const val ROUTE_TASKS = "tasks"
+const val ROUTE_REPORT = "report"
+const val ROUTE_SETTINGS = "settings"
+const val ROUTE_PROFILE = "profile"
+
+private data class NavDestinationItem(
+  val route: String,
+  val selectedIcon: ImageVector,
+  val unselectedIcon: ImageVector,
+  val testTag: String,
+)
+
+private val navItems =
+  listOf(
+    NavDestinationItem(
+      route = ROUTE_HOME,
+      selectedIcon = Icons.Rounded.Home,
+      unselectedIcon = Icons.Outlined.Home,
+      testTag = "nav_home",
+    ),
+    NavDestinationItem(
+      route = ROUTE_SHOPPING,
+      selectedIcon = Icons.Rounded.ShoppingCart,
+      unselectedIcon = Icons.Outlined.ShoppingCart,
+      testTag = "nav_shopping",
+    ),
+    NavDestinationItem(
+      route = ROUTE_TASKS,
+      selectedIcon = Icons.Rounded.TaskAlt,
+      unselectedIcon = Icons.Outlined.TaskAlt,
+      testTag = "nav_tasks",
+    ),
+    NavDestinationItem(
+      route = ROUTE_REPORT,
+      selectedIcon = Icons.Rounded.PieChart,
+      unselectedIcon = Icons.Outlined.PieChart,
+      testTag = "nav_report",
+    ),
+    NavDestinationItem(
+      route = ROUTE_SETTINGS,
+      selectedIcon = Icons.Rounded.Settings,
+      unselectedIcon = Icons.Outlined.Settings,
+      testTag = "nav_settings",
+    ),
+  )
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun KhorochKhataApp(
+  viewModel: ExpenseTrackerViewModel,
+  requestedRoute: String? = null,
+  onConsumeRequestedRoute: () -> Unit = {},
+  requestedTaskId: Long? = null,
+  onConsumeRequestedTaskId: () -> Unit = {},
+) {
+  val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  val systemDark = isSystemInDarkTheme()
+  val isDark = uiState.isDarkModePreference ?: systemDark
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val context = LocalContext.current
+
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_STOP -> viewModel.onAppBackgrounded()
+        Lifecycle.Event.ON_START -> viewModel.refreshTodayIfNeeded()
+        Lifecycle.Event.ON_RESUME -> viewModel.refreshTodayIfNeeded()
+        else -> Unit
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
+  LaunchedEffect(Unit) {
+    viewModel.toastMessages.collect { msg ->
+      Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    }
+  }
+
+  LaunchedEffect(uiState.isSecurityInitialized, uiState.isAppUnlocked) {
+    if (uiState.isSecurityInitialized && uiState.isAppUnlocked) {
+      viewModel.triggerAutoBackupIfDueOnLaunch()
+    }
+  }
+
+  KhorochKhataTheme(darkTheme = isDark, language = uiState.language) {
+    val strings = LocalAppStrings.current
+    val lang = LocalAppLanguage.current
+
+    if (!uiState.isSecurityInitialized) {
+      Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+      ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            CircularProgressIndicator(modifier = Modifier.size(36.dp))
+            Text(
+              text = strings.appName,
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onBackground,
+            )
+            Text(
+              text = strings.loadingAppText,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+      return@KhorochKhataTheme
+    }
+
+    if (!uiState.isAppUnlocked) {
+      AppLockScreen(
+        isBiometricEnabled = uiState.isBiometricEnabled,
+        onVerifyPin = viewModel::verifyPinAndUnlock,
+        onBiometricUnlocked = viewModel::unlockWithBiometric,
+        onToggleLanguage = viewModel::toggleLanguage,
+      )
+      return@KhorochKhataTheme
+    }
+
+    val navController = rememberNavController()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_HOME
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+
+    var showExpenseSheet by remember { mutableStateOf(false) }
+    var editingExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
+    var pendingDeleteExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
+
+    var showShoppingDialog by remember { mutableStateOf(false) }
+    var editingShoppingItem by remember { mutableStateOf<ShoppingItemEntity?>(null) }
+    var showClearBoughtConfirm by rememberSaveable { mutableStateOf(false) }
+
+    var showBudgetDialog by rememberSaveable { mutableStateOf(false) }
+
+    var pendingDrivePurpose by remember { mutableStateOf<PendingDrivePurpose?>(null) }
+    val driveAuthResolutionLauncher =
+      rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+      ) { result ->
+        val purpose = pendingDrivePurpose ?: PendingDrivePurpose.MANUAL_BACKUP
+        pendingDrivePurpose = null
+        viewModel.onDriveAuthResolutionResult(result.resultCode, result.data, purpose, context)
+      }
+
+    LaunchedEffect(Unit) {
+      viewModel.driveResolutionRequests.collect { action ->
+        viewModel.suppressNextAutoLock()
+        pendingDrivePurpose = action.purpose
+        val req = IntentSenderRequest.Builder(action.pendingIntent).build()
+        driveAuthResolutionLauncher.launch(req)
+      }
+    }
+
+    LaunchedEffect(Unit) {
+      viewModel.refreshTodayIfNeeded()
+      viewModel.snackbarMessages.collect { msg ->
+        snackbarHostState.currentSnackbarData?.dismiss()
+        snackbarHostState.showSnackbar(msg)
+      }
+    }
+
+    LaunchedEffect(Unit) {
+      viewModel.deletedTodoUndoRequests.collect { deletedItem ->
+        snackbarHostState.currentSnackbarData?.dismiss()
+        val result =
+          snackbarHostState.showSnackbar(
+            message = strings.todoDeletedMsg,
+            actionLabel = strings.undoAction,
+            duration = SnackbarDuration.Long,
+          )
+        if (result == SnackbarResult.ActionPerformed) {
+          viewModel.restoreDeletedTodoItem(deletedItem)
+        }
+      }
+    }
+
+    LaunchedEffect(uiState.isAppUnlocked, uiState.todoItems) {
+      if (uiState.isAppUnlocked) {
+        viewModel.evaluateDueReminders()
+      }
+    }
+
+    LaunchedEffect(uiState.isAppUnlocked) {
+      if (uiState.isAppUnlocked) {
+        withContext(Dispatchers.IO) {
+          ReminderNotificationHelper.ensureChannel(context, lang)
+        }
+        viewModel.runDeferredStartupMaintenance()
+        while (true) {
+          delay(15_000L)
+          viewModel.evaluateDueReminders()
+        }
+      }
+    }
+
+    var showNotificationRationaleDialog by rememberSaveable { mutableStateOf(false) }
+    var showNotifPermDialogOnDeny by rememberSaveable { mutableStateOf(false) }
+    var showNotificationPermDialog by rememberSaveable { mutableStateOf(false) }
+    val notificationPermissionLauncher =
+      rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+      ) { granted ->
+        if (!granted && showNotifPermDialogOnDeny) {
+          showNotificationPermDialog = true
+        }
+        showNotifPermDialogOnDeny = false
+      }
+    val ensureNotificationPermission: () -> Unit = {
+      if (
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+          !uiState.hasAskedNotificationPermission &&
+          !ReminderNotificationHelper.hasNotificationPermission(context)
+      ) {
+        viewModel.markNotificationPermissionAsked()
+        showNotificationRationaleDialog = true
+      }
+    }
+    val requestNotificationPermissionExplicit: () -> Unit = {
+      if (
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+          !ReminderNotificationHelper.hasNotificationPermission(context)
+      ) {
+        if (!uiState.hasAskedNotificationPermission) {
+          viewModel.markNotificationPermissionAsked()
+          showNotificationRationaleDialog = true
+        } else {
+          showNotifPermDialogOnDeny = true
+          viewModel.suppressNextAutoLock()
+          notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+      } else if (!ReminderNotificationHelper.areNotificationsEnabled(context)) {
+        showNotificationPermDialog = true
+      }
+    }
+
+    val navigateToTab: (String) -> Unit = { route ->
+      navController.navigate(route) {
+        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+      }
+    }
+
+    LaunchedEffect(requestedRoute, uiState.isSecurityInitialized, uiState.isAppUnlocked) {
+      if (requestedRoute != null && uiState.isSecurityInitialized && uiState.isAppUnlocked) {
+        val target =
+          when (requestedRoute) {
+            ROUTE_TASKS -> ROUTE_TASKS
+            ROUTE_SHOPPING -> ROUTE_SHOPPING
+            ROUTE_REPORT -> ROUTE_REPORT
+            ROUTE_SETTINGS -> ROUTE_SETTINGS
+            else -> null
+          }
+        if (target != null) {
+          navigateToTab(target)
+        }
+        onConsumeRequestedRoute()
+      }
+    }
+
+    val navLabelForRoute: (String) -> String = { route ->
+      when (route) {
+        ROUTE_HOME -> strings.navHome
+        ROUTE_SHOPPING -> strings.navShopping
+        ROUTE_TASKS -> strings.navTasks
+        ROUTE_REPORT -> strings.navReport
+        ROUTE_SETTINGS -> strings.navSettings
+        else -> strings.navHome
+      }
+    }
+
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.isImeVisible || WindowInsets.ime.getBottom(density) > 0
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+      val useNavigationRail = maxWidth >= 600.dp
+      val isFullScreenProfile = currentRoute == ROUTE_PROFILE
+
+      Row(modifier = Modifier.fillMaxSize()) {
+        if (useNavigationRail && !isFullScreenProfile) {
+          NavigationRail(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            header = {
+              Spacer(modifier = Modifier.size(12.dp))
+              Box {
+                LargeFloatingActionButton(
+                  onClick = {
+                    editingExpense = null
+                    showExpenseSheet = true
+                  },
+                  shape = CircleShape,
+                  containerColor = MaterialTheme.colorScheme.primary,
+                  contentColor = MaterialTheme.colorScheme.onPrimary,
+                  modifier = Modifier.size(56.dp).testTag("rail_fab_add_expense"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = strings.addExpenseCd,
+                    modifier = Modifier.size(30.dp),
+                  )
+                }
+                if (uiState.hasUnsavedNewExpenseDraft) {
+                  Box(
+                    modifier =
+                      Modifier.align(Alignment.TopEnd)
+                        .padding(top = 2.dp, end = 2.dp)
+                        .size(12.dp)
+                        .background(MaterialTheme.colorScheme.tertiary, CircleShape)
+                        .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                        .testTag("rail_fab_draft_dot")
+                  )
+                }
+              }
+            },
+          ) {
+            navItems.forEach { item ->
+              val selected = currentRoute == item.route
+              val label = navLabelForRoute(item.route)
+              NavigationRailItem(
+                selected = selected,
+                onClick = { navigateToTab(item.route) },
+                icon = {
+                  Icon(
+                    imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                    contentDescription = label,
+                  )
+                },
+                label = { Text(label) },
+                modifier = Modifier.testTag(item.testTag),
+              )
+            }
+          }
+        }
+
+        Scaffold(
+          modifier = Modifier.weight(1f).fillMaxSize(),
+          contentWindowInsets = WindowInsets.safeDrawing,
+          snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+          topBar = {
+            if (!isFullScreenProfile) {
+              TopAppBar(
+                title = {
+                  Text(
+                    text =
+                      when (currentRoute) {
+                        ROUTE_SHOPPING -> strings.titleShopping
+                        ROUTE_TASKS -> strings.titleTasks
+                        ROUTE_REPORT -> strings.titleReport
+                        ROUTE_SETTINGS -> strings.titleSettings
+                        else -> strings.titleHome
+                      },
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                  )
+                },
+                colors =
+                  TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground,
+                  ),
+                actions = {
+                  IconButton(
+                    onClick = {
+                      navController.navigate(ROUTE_PROFILE) { launchSingleTop = true }
+                    },
+                    modifier =
+                      Modifier.padding(end = 6.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("top_bar_profile_avatar"),
+                  ) {
+                    ProfileAvatar(
+                      profileName = uiState.profileName,
+                      localAvatarPath = uiState.localAvatarPath,
+                      avatarUpdatedAt = uiState.avatarUpdatedAt,
+                      googlePhotoUrl = uiState.googlePhotoUrl,
+                      size = 36.dp,
+                    )
+                  }
+                },
+              )
+            }
+          },
+          bottomBar = {
+            if (!useNavigationRail && !isFullScreenProfile && !isImeVisible) {
+              NavigationBar(
+                windowInsets = WindowInsets.navigationBars,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+              ) {
+                navItems.forEach { item ->
+                  val selected = currentRoute == item.route
+                  val label = navLabelForRoute(item.route)
+                  NavigationBarItem(
+                    selected = selected,
+                    onClick = { navigateToTab(item.route) },
+                    alwaysShowLabel = true,
+                    icon = {
+                      Icon(
+                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                        contentDescription = label,
+                      )
+                    },
+                    label = {
+                      Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    },
+                    modifier = Modifier.testTag(item.testTag),
+                  )
+                }
+              }
+            }
+          },
+          floatingActionButton = {
+            if (
+              !isImeVisible &&
+                !useNavigationRail &&
+                !isFullScreenProfile &&
+                currentRoute != ROUTE_SETTINGS &&
+                currentRoute != ROUTE_TASKS
+            ) {
+              if (currentRoute == ROUTE_SHOPPING) {
+                ExtendedFloatingActionButton(
+                  onClick = {
+                    editingShoppingItem = null
+                    showShoppingDialog = true
+                  },
+                  containerColor = MaterialTheme.colorScheme.secondary,
+                  contentColor = MaterialTheme.colorScheme.onSecondary,
+                  elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
+                  modifier = Modifier.testTag("fab_add_shopping"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(26.dp),
+                  )
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text(
+                    text = strings.fabAddItemLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
+              } else {
+                Box {
+                  LargeFloatingActionButton(
+                    onClick = {
+                      editingExpense = null
+                      showExpenseSheet = true
+                    },
+                    shape = CircleShape,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
+                    modifier = Modifier.size(68.dp).testTag("fab_add_expense"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Add,
+                      contentDescription = strings.addExpenseCd,
+                      modifier = Modifier.size(36.dp),
+                    )
+                  }
+                  if (uiState.hasUnsavedNewExpenseDraft) {
+                    Box(
+                      modifier =
+                        Modifier.align(Alignment.TopEnd)
+                          .padding(top = 4.dp, end = 4.dp)
+                          .size(14.dp)
+                          .background(MaterialTheme.colorScheme.tertiary, CircleShape)
+                          .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)
+                          .testTag("fab_draft_dot")
+                    )
+                  }
+                }
+              }
+            }
+          },
+        ) { innerPadding ->
+          NavHost(
+            navController = navController,
+            startDestination = ROUTE_HOME,
+            modifier = if (isFullScreenProfile) Modifier else Modifier.padding(innerPadding),
+          ) {
+            composable(ROUTE_HOME) {
+              HomeScreen(
+                uiState = uiState,
+                onToggleShowAllMonth = viewModel::setHomeShowAllMonth,
+                onShiftMonth = viewModel::shiftSelectedMonth,
+                onSelectCategoryFilter = viewModel::setCategoryFilterKey,
+                onSearchQueryChange = viewModel::setSearchQuery,
+                onQuickAddExpense = {
+                  editingExpense = null
+                  showExpenseSheet = true
+                },
+                onEditExpense = { exp ->
+                  editingExpense = exp
+                  showExpenseSheet = true
+                },
+                onDeleteExpense = { exp -> pendingDeleteExpense = exp },
+                onSetOrEditBudget = { showBudgetDialog = true },
+              )
+            }
+            composable(ROUTE_SHOPPING) {
+              ShoppingListScreen(
+                uiState = uiState,
+                onAddShoppingItem = {
+                  editingShoppingItem = null
+                  showShoppingDialog = true
+                },
+                onToggleBought = viewModel::toggleShoppingItemBought,
+                onEditItem = { item ->
+                  editingShoppingItem = item
+                  showShoppingDialog = true
+                },
+                onDeleteItem = viewModel::deleteShoppingItem,
+                onClearBoughtItems = { showClearBoughtConfirm = true },
+              )
+            }
+            composable(ROUTE_TASKS) {
+              TasksScreen(
+                uiState = uiState,
+                onSaveTodo = viewModel::saveTodoItem,
+                onToggleTodoDone = viewModel::toggleTodoItemDone,
+                onUpdateTodoReminder = viewModel::updateTodoReminder,
+                onDeleteTodo = viewModel::deleteTodoItem,
+                onEnsureNotificationPermission = ensureNotificationPermission,
+                onRequestNotificationPermissionExplicit = requestNotificationPermissionExplicit,
+                requestedTaskId = requestedTaskId,
+                onConsumeRequestedTaskId = onConsumeRequestedTaskId,
+              )
+            }
+            composable(ROUTE_REPORT) {
+              MonthlyReportScreen(
+                uiState = uiState,
+                onShiftMonth = viewModel::shiftSelectedMonth,
+                onSetOrEditBudget = { showBudgetDialog = true },
+                onSelectPieRange = viewModel::setPieChartDateRange,
+                onSelectCustomPieRange = viewModel::setPieChartCustomDateRange,
+              )
+            }
+            composable(ROUTE_SETTINGS) {
+              SettingsScreen(
+                uiState = uiState,
+                isDarkMode = isDark,
+                onToggleTheme = { viewModel.toggleTheme(isDark) },
+                onSelectLanguage = viewModel::setLanguage,
+                onSetPin = viewModel::setPinLock,
+                onVerifyCurrentPin = viewModel::verifyPin,
+                onDisablePinLock = viewModel::disablePinLock,
+                onSetBiometricEnabled = viewModel::setBiometricEnabled,
+                onLockNow = viewModel::lockAppNow,
+                onSuppressNextAutoLock = viewModel::suppressNextAutoLock,
+                onSignInGoogle = viewModel::signInWithGoogle,
+                onSignOutGoogle = viewModel::signOutGoogle,
+                onSelectAutoBackupFrequency = viewModel::setAutoBackupFrequency,
+                onBackupToDriveNow = { viewModel.backupNowToGoogleDrive(context) },
+                onRestoreFromDrive = { viewModel.restoreFromGoogleDrive(context) },
+                onExportBackupUri = viewModel::exportBackupToUri,
+                onExportCsvUri = viewModel::exportCsvToUri,
+                onPrepareRestoreUri = viewModel::prepareRestoreFromUri,
+                onConfirmRestore = viewModel::confirmRestore,
+                onCancelRestore = viewModel::cancelRestore,
+                onSaveCustomCategory = viewModel::saveCustomCategory,
+                onDeleteOrResetCategory = viewModel::deleteOrResetCategory,
+                onRequestNotificationPermission = requestNotificationPermissionExplicit,
+                onShowMessage = { msg ->
+                  coroutineScope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(msg)
+                  }
+                },
+              )
+            }
+            composable(ROUTE_PROFILE) {
+              ProfileScreen(
+                uiState = uiState,
+                isDarkMode = isDark,
+                onNavigateBack = { navController.popBackStack() },
+                onSaveProfileName = viewModel::saveProfileName,
+                onSaveDefaultBudget = viewModel::saveDefaultMonthlyBudget,
+                onPickAvatarUri = viewModel::savePickedAvatar,
+                onRemoveCustomAvatar = viewModel::removeCustomAvatar,
+                onSuppressNextAutoLock = viewModel::suppressNextAutoLock,
+                onSignInGoogle = viewModel::signInWithGoogle,
+                onSignOutGoogle = viewModel::signOutGoogle,
+                onSelectAutoBackupFrequency = viewModel::setAutoBackupFrequency,
+                onBackupToDriveNow = { viewModel.backupNowToGoogleDrive(context) },
+                onRestoreFromDrive = { viewModel.restoreFromGoogleDrive(context) },
+                onConfirmRestore = viewModel::confirmRestore,
+                onCancelRestore = viewModel::cancelRestore,
+                onSelectLanguage = viewModel::setLanguage,
+                onToggleTheme = { viewModel.toggleTheme(isDark) },
+                onOpenSecuritySettings = {
+                  navController.popBackStack()
+                  navigateToTab(ROUTE_SETTINGS)
+                },
+                onOpenManualBackupSettings = {
+                  navController.popBackStack()
+                  navigateToTab(ROUTE_SETTINGS)
+                },
+                onExportCsvUri = viewModel::exportCsvToUri,
+                onDeleteAllData = { ctx ->
+                  viewModel.deleteAllData(ctx)
+                  navController.popBackStack(ROUTE_HOME, inclusive = false)
+                },
+              )
+            }
+          }
+        }
+      }
+
+      if (showExpenseSheet) {
+        val targetDraft =
+          editingExpense?.let { uiState.editExpenseDrafts[it.id] } ?: uiState.newExpenseDraft
+        ExpenseEntrySheet(
+          editingExpense = editingExpense,
+          restoredDraft = targetDraft,
+          categories = uiState.categories,
+          recentExpenseSuggestions = uiState.recentExpenseSuggestions,
+          onDraftChange = { draft ->
+            viewModel.saveExpenseDraft(editingExpense?.id, draft)
+          },
+          onClearDraft = {
+            viewModel.clearExpenseDraft(editingExpense?.id)
+          },
+          onDismiss = {
+            showExpenseSheet = false
+            editingExpense = null
+          },
+          onSave = { id, amount, itemName, categoryKey, place, note, dateIso, isNeeded ->
+            viewModel.saveExpense(id, amount, itemName, categoryKey, place, note, dateIso, isNeeded)
+            showExpenseSheet = false
+            editingExpense = null
+          },
+        )
+      }
+
+      if (showShoppingDialog) {
+        ShoppingItemDialog(
+          editingItem = editingShoppingItem,
+          categories = uiState.categories,
+          onDismiss = {
+            showShoppingDialog = false
+            editingShoppingItem = null
+          },
+          onSave = { id, name, price, categoryKey, place, isBought, linkedId ->
+            viewModel.saveShoppingItem(id, name, price, categoryKey, place, isBought, linkedId)
+            showShoppingDialog = false
+            editingShoppingItem = null
+          },
+        )
+      }
+
+      if (showBudgetDialog) {
+        BudgetSetDialog(
+          yearMonth = uiState.selectedYearMonth,
+          currentLimit = uiState.monthlyBudget?.limitAmount,
+          onDismiss = { showBudgetDialog = false },
+          onSave = { limit ->
+            viewModel.setMonthlyBudget(limit)
+            showBudgetDialog = false
+          },
+        )
+      }
+
+      pendingDeleteExpense?.let { exp ->
+        val amountText = BengaliFormatters.formatTaka(exp.amount, language = lang)
+        val resolvedCatLabel =
+          CategoryCatalog.resolve(exp.category, uiState.customCategoryConfigs).label(lang)
+        val entryLabel = exp.itemName.ifBlank { resolvedCatLabel }
+        DeleteConfirmDialog(
+          title = strings.deleteExpenseTitle,
+          message = "$entryLabel ($amountText) ${strings.deleteExpenseWarningSuffix}",
+          onDismiss = { pendingDeleteExpense = null },
+          onConfirm = {
+            viewModel.deleteExpense(exp)
+            pendingDeleteExpense = null
+          },
+        )
+      }
+
+      if (showClearBoughtConfirm) {
+        DeleteConfirmDialog(
+          title = strings.clearBoughtDialogTitle,
+          message = strings.clearBoughtDialogMsg,
+          onDismiss = { showClearBoughtConfirm = false },
+          onConfirm = {
+            viewModel.clearBoughtShoppingItems()
+            showClearBoughtConfirm = false
+          },
+        )
+      }
+
+      if (uiState.isProfileLoaded && uiState.profileName.isBlank()) {
+        WelcomeNamePromptDialog(
+          onConfirmName = { enteredName ->
+            viewModel.saveProfileName(enteredName, showConfirmation = false)
+          }
+        )
+      }
+
+      if (showNotificationRationaleDialog) {
+        NotificationPermissionRationaleDialog(
+          onDismiss = { showNotificationRationaleDialog = false },
+          onAllowClick = {
+            showNotificationRationaleDialog = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+              showNotifPermDialogOnDeny = true
+              viewModel.suppressNextAutoLock()
+              notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+          },
+        )
+      }
+      if (showNotificationPermDialog) {
+        NotificationPermissionDialog(
+          onDismiss = { showNotificationPermDialog = false },
+          onOpenSettings = {
+            showNotificationPermDialog = false
+            viewModel.suppressNextAutoLock()
+            ReminderNotificationHelper.openAppNotificationSettings(context)
+          },
+        )
+      }
+    }
+  }
+}

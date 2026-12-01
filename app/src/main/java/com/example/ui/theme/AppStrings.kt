@@ -1,0 +1,989 @@
+package com.example.ui.theme
+
+import androidx.compose.runtime.staticCompositionLocalOf
+
+enum class AppLanguage(val code: String, val nativeLabel: String, val toggleBadge: String) {
+  BENGALI("bn", "বাংলা", "EN"),
+  ENGLISH("en", "English", "বাং");
+
+  companion object {
+    fun fromCode(code: String?): AppLanguage =
+      entries.firstOrNull { it.code == code } ?: BENGALI
+  }
+}
+
+interface AppStrings {
+  val appName: String
+  val navHome: String
+  val navShopping: String
+  val navTasks: String
+  val navReport: String
+  val navSettings: String
+  val titleHome: String
+  val titleShopping: String
+  val titleTasks: String
+  val titleReport: String
+  val titleSettings: String
+  val offlineBadge: String
+  val offlineFullTitle: String
+  val offlineFullDesc: String
+  val todayTotalLabel: String
+  val entriesCountSuffix: String
+  val neededLabel: String
+  val unneededLabel: String
+  val todayExpensesTab: String
+  val monthAllTab: String
+  val todayExpensesHeading: String
+  val monthExpensesSuffix: String
+  val monthlyTotalPrefix: String
+  val allCategoriesChip: String
+  val searchPlaceholder: String
+  val clearSearchCd: String
+  val noSearchResultsTitle: String
+  val noSearchResultsTip: String
+  val emptyTodayTitle: String
+  val emptyMonthTitle: String
+  val emptyExpensesTip: String
+  val addExpenseButton: String
+  val addExpenseCd: String
+  val newExpenseTitle: String
+  val editExpenseTitle: String
+  val amountLabel: String
+  val amountPlaceholder: String
+  val amountError: String
+  val selectCategoryFirstHint: String
+  val categoryError: String
+  val expenseItemNameLabel: String
+  val expenseItemNameError: String
+  val suggestionsLabel: String
+  val expenseTypeLabel: String
+  val categoryLabel: String
+  val placeLabel: String
+  val placePlaceholder: String
+  val noteLabel: String
+  val notePlaceholder: String
+  val datePrefix: String
+  val todayChip: String
+  val yesterdayChip: String
+  val pickDateButton: String
+  val saveExpenseButton: String
+  val updateExpenseButton: String
+  val doneKeyboardButton: String
+  val discardDialogTitle: String
+  val discardDialogMessage: String
+  val discardConfirmYes: String
+  val discardConfirmNo: String
+  val okAction: String
+  val cancelAction: String
+  val saveAction: String
+  val editAction: String
+  val deleteAction: String
+  val confirmDeleteButton: String
+  val deleteExpenseTitle: String
+  val deleteExpenseWarningSuffix: String
+  val prevMonthCd: String
+  val nextMonthCd: String
+  val monthlyBudgetPrefix: String
+  val remainingLabel: String
+  val overBudgetLabel: String
+  val budgetNotSet: String
+  val setBudgetShort: String
+  val editBudgetShort: String
+  val budgetWarning80: String
+  val budgetExceeded: String
+  val budgetDialogTitleSuffix: String
+  val budgetDialogDesc: String
+  val budgetLimitLabel: String
+  val budgetLimitPlaceholder: String
+  val neededVsUnneededTitle: String
+  val categorySpendingTitle: String
+  val noChartData: String
+  val totalSpentLabel: String
+  val topPurchasedItemsTitle: String
+  val noPurchasedItemsData: String
+  val placeTopSpendingTitle: String
+  val noPlaceData: String
+  val timesSuffix: String
+  val unspecifiedPlace: String
+  val dailyChartTitle: String
+  val avgPrefix: String
+  val noDailyData: String
+  val reportMonthTotalSuffix: String
+  val dailyAvgLabel: String
+  val totalEntriesLabel: String
+  val shoppingTitle: String
+  val pendingCountLabel: String
+  val estimatedLabel: String
+  val addShoppingItemButton: String
+  val fabAddItemLabel: String
+  val shoppingTip: String
+  val emptyShoppingTitle: String
+  val emptyShoppingDesc: String
+  val boughtSectionLabel: String
+  val clearAllBought: String
+  val addedToExpenseBadge: String
+  val markBoughtCd: String
+  val markUnboughtCd: String
+  val addShoppingDialogTitle: String
+  val editShoppingDialogTitle: String
+  val itemNameLabel: String
+  val itemNamePlaceholder: String
+  val estimatedPriceLabel: String
+  val estimatedPricePlaceholder: String
+  val shopOptionalLabel: String
+  val shopOptionalPlaceholder: String
+  val clearBoughtDialogTitle: String
+  val clearBoughtDialogMsg: String
+  val autoBackupTitle: String
+  val autoBackupDesc: String
+  val signInGoogleButton: String
+  val signedInAsPrefix: String
+  val signOutGoogleButton: String
+  val backupFrequencyLabel: String
+  val freqEveryDay: String
+  val freqEvery3Days: String
+  val freqEvery7Days: String
+  val freqOff: String
+  val backupToDriveNowButton: String
+  val restoreFromDriveButton: String
+  val restoreFromDriveConfirmTitle: String
+  val lastBackupLabelPrefix: String
+  val backupAndRestoreTitle: String
+  val backupAndRestoreDesc: String
+  val lastBackupDateLabel: String
+  val noBackupYet: String
+  val todayText: String
+  val oneDayAgoText: String
+  val daysAgoSuffix: String
+  val countExpenses: String
+  val countShopping: String
+  val countBudgets: String
+  val backupButtonLabel: String
+  val restoreButtonLabel: String
+  val backupFileNamePrefix: String
+  val restoreConfirmTitle: String
+  val restoreConfirmBodyIntro: String
+  val restoreBackupDatePrefix: String
+  val restoreConfirmQuestion: String
+  val restoreConfirmYes: String
+  val appearanceTitle: String
+  val darkModeTitle: String
+  val darkModeOnDesc: String
+  val darkModeOffDesc: String
+  val languageTitle: String
+  val languageDesc: String
+  val securityTitle: String
+  val securityDesc: String
+  val pinLockActive: String
+  val pinLockInactive: String
+  val setPinButton: String
+  val changePinButton: String
+  val removePinButton: String
+  val biometricUnlockTitle: String
+  val biometricAvailableDesc: String
+  val biometricUnavailableDesc: String
+  val biometricNeedsPinDesc: String
+  val lockNowButton: String
+  val lockScreenTitle: String
+  val lockScreenSubtitle: String
+  val wrongPinError: String
+  val unlockWithBiometric: String
+  val biometricPromptTitle: String
+  val biometricPromptSubtitle: String
+  val biometricPromptCancel: String
+  val pinSetupEnterTitle: String
+  val pinSetupConfirmTitle: String
+  val pinVerifyCurrentTitle: String
+  val pinRemoveVerifyTitle: String
+  val pinMismatchError: String
+  val pinDigitsHint: String
+  val toggleThemeCd: String
+  val toggleLanguageCd: String
+  val profileTitle: String
+  val openProfileCd: String
+  val editPhotoCd: String
+  val changePhotoAction: String
+  val removePhotoAction: String
+  val photoOptionsTitle: String
+  val welcomeNameTitle: String
+  val welcomeNameSubtitle: String
+  val nameLabel: String
+  val namePlaceholder: String
+  val nameRequiredError: String
+  val continueAction: String
+  val homeGreetingPrefix: String
+  val defaultBudgetLabel: String
+  val defaultBudgetPlaceholder: String
+  val defaultBudgetHelper: String
+  val monthQuickSummaryTitle: String
+  val googleAccountSectionTitle: String
+  val autoBackupStatusActive: String
+  val autoBackupStatusOff: String
+  val appearanceAndLanguageTitle: String
+  val securityAndDataLinksTitle: String
+  val pinAndBiometricLinkTitle: String
+  val pinAndBiometricLinkDesc: String
+  val manualBackupLinkTitle: String
+  val manualBackupLinkDesc: String
+  val exportCsvButton: String
+  val exportCsvDesc: String
+  val deleteAllDataButton: String
+  val deleteAllConfirm1Title: String
+  val deleteAllConfirm1Msg: String
+  val deleteAllConfirm2Title: String
+  val deleteAllConfirm2Msg: String
+  val deleteAllConfirmContinueButton: String
+  val deleteAllConfirmFinalButton: String
+  val profileUpdatedToast: String
+  val backCd: String
+  val pieRangeThisMonth: String
+  val pieRangeThisWeek: String
+  val pieRangeLast7Days: String
+  val pieRangeLast30Days: String
+  val pieRangeCustom: String
+  val pieCustomRangeDialogTitle: String
+  val pieNoExpensesInRange: String
+  val pieVsPrevPeriodUpSuffix: String
+  val pieVsPrevPeriodDownSuffix: String
+  val pieVsPrevPeriodSame: String
+  val pieEntriesCountLabel: String
+  val countTodos: String
+  val todoFilterAll: String
+  val todoFilterToday: String
+  val todoFilterUpcoming: String
+  val todoFilterCompleted: String
+  val todoSortByDateAsc: String
+  val todoSortByDateDesc: String
+  val todoCompletedSectionTitle: String
+  val todoRemindersHeader: String
+  val todoOverdueBadge: String
+  val todoTodayBadge: String
+  val todoOfflineSavedHint: String
+  val todoAddButton: String
+  val todoEmptyTitle: String
+  val todoEmptyDesc: String
+  val todoEmptyFilteredTitle: String
+  val todoEmptyFilteredDesc: String
+  val todoTitleLabel: String
+  val todoTitleError: String
+  val todoNoteLabel: String
+  val todoNotePlaceholder: String
+  val todoReminderButtonCd: String
+  val todoReminderDialogTitle: String
+  val todoReminderDateLabel: String
+  val todoReminderTimeLabel: String
+  val todoReminderRepeatLabel: String
+  val todoClearReminderButton: String
+  val todoSaveReminderButton: String
+  val todoMarkDoneCd: String
+  val todoDeletedMsg: String
+  val undoAction: String
+  val todoEditTitle: String
+  val todoNewTitle: String
+  val manageCategoriesTitle: String
+  val manageCategoriesDesc: String
+  val addCategoryButton: String
+  val editCategoryTitle: String
+  val newCategoryTitle: String
+  val categoryNameInputLabel: String
+  val categoryNameInputPlaceholder: String
+  val categoryNameError: String
+  val categoryPlaceLabelInput: String
+  val categoryPlaceLabelPlaceholder: String
+  val categoryExampleInputLabel: String
+  val categoryExamplePlaceholder: String
+  val categoryIconLabel: String
+  val categoryColorLabel: String
+  val customCategoryBadge: String
+  val editedBuiltInBadge: String
+  val resetToDefaultButton: String
+  val deleteCategoryTitle: String
+  val deleteCategoryConfirmMsg: String
+  val draftRestoredLabel: String
+  val clearFormButton: String
+  val clearDraftConfirmTitle: String
+  val clearDraftConfirmMessage: String
+  val clearDraftConfirmYes: String
+  val closeSheetCd: String
+  val loadMoreButton: String
+  val loadingAppText: String
+  val unexpectedErrorMsg: String
+
+  // Notification Settings & Permission strings
+  val notifSettingsTitle: String
+  val notifSettingsDesc: String
+  val notifWarningAppDisabledTitle: String
+  val notifWarningAppDisabledDesc: String
+  val notifWarningChannelMutedTitle: String
+  val notifWarningChannelMutedDesc: String
+  val notifWarningFixButton: String
+  val notifChannelRemindersName: String
+  val notifChannelRemindersDesc: String
+  val notifStatusActive: String
+  val notifStatusMutedOrOff: String
+  val notifChannelSettingsButton: String
+  val notifTestButton: String
+  val notifTestSentSuccess: String
+  val notifTestBlockedError: String
+  val notifDndSilentTip: String
+  val notifPermScreenTitle: String
+  val notifPermScreenDesc: String
+  val notifPermRationaleTitle: String
+  val notifPermRationaleDesc: String
+  val notifPermAllowButton: String
+  val notifPermOpenSettingsButton: String
+  val notifPermLaterButton: String
+  val notifBannerMissingTitle: String
+  val notifBannerMissingDesc: String
+}
+
+object BengaliStrings : AppStrings {
+  override val appName = "খরচখাতা"
+  override val navHome = "হোম"
+  override val navShopping = "কিনতে হবে"
+  override val navTasks = "কাজ"
+  override val navReport = "রিপোর্ট"
+  override val navSettings = "সেটিংস"
+  override val titleHome = "খরচখাতা"
+  override val titleShopping = "কী কিনতে হবে"
+  override val titleTasks = "টু-ডু তালিকা"
+  override val titleReport = "মাসিক রিপোর্ট"
+  override val titleSettings = "সেটিংস ও নিরাপত্তা"
+  override val offlineBadge = "অফলাইন"
+  override val offlineFullTitle = "সম্পূর্ণ অফলাইন লোকাল স্টোরেজ"
+  override val offlineFullDesc = "আপনার সব হিসাব ফোনের লোকাল ডেটাবেসে নিরাপদে সংরক্ষিত থাকে। ইন্টারনেট ছাড়াই কাজ করে।"
+  override val todayTotalLabel = "আজকের মোট খরচ"
+  override val entriesCountSuffix = "টি এন্ট্রি"
+  override val neededLabel = "প্রয়োজনীয়"
+  override val unneededLabel = "অপ্রয়োজনীয়"
+  override val todayExpensesTab = "আজকের খরচ"
+  override val monthAllTab = "মাসের সব"
+  override val todayExpensesHeading = "আজকের খরচসমূহ"
+  override val monthExpensesSuffix = "-এর খরচসমূহ"
+  override val monthlyTotalPrefix = "মাসিক মোট:"
+  override val allCategoriesChip = "সবগুলো"
+  override val searchPlaceholder = "খুঁজুন (খরচের নাম, জায়গা, নোট)..."
+  override val clearSearchCd = "খোঁজা মুছুন"
+  override val noSearchResultsTitle = "মিলে যাওয়া কোনো খরচ পাওয়া যায়নি"
+  override val noSearchResultsTip = "অন্য খরচের নাম, জায়গা বা ক্যাটাগরি দিয়ে খুঁজে দেখুন।"
+  override val emptyTodayTitle = "আজ এখনও কোনো খরচ যোগ করা হয়নি"
+  override val emptyMonthTitle = "এই মাসে এখনও কোনো খরচ নেই"
+  override val emptyExpensesTip = "নিচের বড় + বোতামে চাপ দিয়ে মাত্র কয়েক সেকেন্ডে আপনার খরচ লিখে রাখুন।"
+  override val addExpenseButton = "খরচ যোগ করুন"
+  override val addExpenseCd = "নতুন খরচ যোগ করুন"
+  override val newExpenseTitle = "নতুন খরচ লিখুন"
+  override val editExpenseTitle = "খরচ সম্পাদনা করুন"
+  override val amountLabel = "টাকার পরিমাণ (৳)"
+  override val amountPlaceholder = "যেমন: ২৫০"
+  override val amountError = "সঠিক টাকার পরিমাণ লিখুন (০-এর বেশি)"
+  override val selectCategoryFirstHint = "আগে ক্যাটাগরি বাছুন"
+  override val categoryError = "একটি ক্যাটাগরি নির্বাচন করুন"
+  override val expenseItemNameLabel = "খরচের নাম"
+  override val expenseItemNameError = "খরচের নাম লিখুন"
+  override val suggestionsLabel = "আগের এন্ট্রি থেকে:"
+  override val expenseTypeLabel = "খরচের ধরন"
+  override val categoryLabel = "ক্যাটাগরি"
+  override val placeLabel = "দোকান / জায়গার নাম"
+  override val placePlaceholder = "যেমন: কাঁচাবাজার, স্বপ্ন, রিকশা"
+  override val noteLabel = "নোট (ঐচ্ছিক)"
+  override val notePlaceholder = "অতিরিক্ত কোনো তথ্য..."
+  override val datePrefix = "তারিখ:"
+  override val todayChip = "আজ"
+  override val yesterdayChip = "গতকাল"
+  override val pickDateButton = "তারিখ বাছুন"
+  override val saveExpenseButton = "খরচ সংরক্ষণ করুন"
+  override val updateExpenseButton = "আপডেট সংরক্ষণ করুন"
+  override val doneKeyboardButton = "সম্পন্ন"
+  override val discardDialogTitle = "বাদ দিতে চান?"
+  override val discardDialogMessage = "আপনার লেখা তথ্য এখনও সংরক্ষণ করা হয়নি। বেরিয়ে গেলে তা মুছে যাবে।"
+  override val discardConfirmYes = "হ্যাঁ, বাদ দিন"
+  override val discardConfirmNo = "লিখতে থাকুন"
+  override val okAction = "ঠিক আছে"
+  override val cancelAction = "বাতিল"
+  override val saveAction = "সংরক্ষণ করুন"
+  override val editAction = "সম্পাদনা"
+  override val deleteAction = "মুছুন"
+  override val confirmDeleteButton = "মুছে ফেলুন"
+  override val deleteExpenseTitle = "খরচ মুছে ফেলবেন?"
+  override val deleteExpenseWarningSuffix = "এন্ট্রিটি স্থায়ীভাবে মুছে যাবে।"
+  override val prevMonthCd = "আগের মাস"
+  override val nextMonthCd = "পরের মাস"
+  override val monthlyBudgetPrefix = "মাসিক বাজেট"
+  override val remainingLabel = "বাকি আছে:"
+  override val overBudgetLabel = "অতিরিক্ত খরচ:"
+  override val budgetNotSet = "বাজেট সীমা নির্ধারণ করা হয়নি"
+  override val setBudgetShort = "বাজেট সেট"
+  override val editBudgetShort = "পরিবর্তন"
+  override val budgetWarning80 = "সতর্কতা! মাসিক বাজেটের ৮০%-এর বেশি খরচ হয়ে গেছে।"
+  override val budgetExceeded = "সতর্কতা! এই মাসের বাজেট সীমা অতিক্রম করেছে!"
+  override val budgetDialogTitleSuffix = "-এর বাজেট"
+  override val budgetDialogDesc = "মাসিক খরচের সীমা নির্ধারণ করুন। ৮০% খরচ হলে অ্যাপ আপনাকে সতর্ক করবে।"
+  override val budgetLimitLabel = "মাসিক বাজেট (৳)"
+  override val budgetLimitPlaceholder = "যেমন: ২০০০০"
+  override val neededVsUnneededTitle = "প্রয়োজনীয় বনাম অপ্রয়োজনীয়"
+  override val categorySpendingTitle = "ক্যাটাগরি অনুযায়ী খরচ"
+  override val noChartData = "চার্ট দেখানোর জন্য এই মাসে কোনো খরচ নেই।"
+  override val totalSpentLabel = "মোট খরচ"
+  override val topPurchasedItemsTitle = "খরচের নাম অনুযায়ী শীর্ষ খরচ"
+  override val noPurchasedItemsData = "এই মাসে কোনো খরচের নাম যোগ করা হয়নি।"
+  override val placeTopSpendingTitle = "দোকান / জায়গা অনুযায়ী শীর্ষ খরচ"
+  override val noPlaceData = "কোনো জায়গার তথ্য এখনও যোগ হয়নি।"
+  override val timesSuffix = "বার"
+  override val unspecifiedPlace = "অনির্ধারিত জায়গা"
+  override val dailyChartTitle = "দৈনিক খরচের চার্ট"
+  override val avgPrefix = "গড়:"
+  override val noDailyData = "এই মাসে কোনো দৈনিক খরচ নেই।"
+  override val reportMonthTotalSuffix = "-এর মোট খরচ"
+  override val dailyAvgLabel = "দৈনিক গড়"
+  override val totalEntriesLabel = "মোট এন্ট্রি"
+  override val shoppingTitle = "কী কিনতে হবে"
+  override val pendingCountLabel = "বাকি আছে:"
+  override val estimatedLabel = "আনুমানিক:"
+  override val addShoppingItemButton = "নতুন আইটেম যোগ করুন"
+  override val fabAddItemLabel = "আইটেম যোগ"
+  override val shoppingTip = "টিপস: কেনা হয়ে গেলে টিক (✓) দিন — এটি স্বয়ংক্রিয়ভাবে আজকের খরচে যোগ হয়ে যাবে!"
+  override val emptyShoppingTitle = "কেনার তালিকা ফাঁকা"
+  override val emptyShoppingDesc = "বাজারের ফর্দ বা দরকারি জিনিসের নাম ও আনুমানিক দাম লিখে রাখুন।"
+  override val boughtSectionLabel = "কেনা হয়েছে"
+  override val clearAllBought = "সব মুছুন"
+  override val addedToExpenseBadge = "খরচে যোগ হয়েছে"
+  override val markBoughtCd = "কেনা হিসেবে চিহ্নিত করুন"
+  override val markUnboughtCd = "কেনা হয়েছে"
+  override val addShoppingDialogTitle = "কেনার তালিকায় যোগ করুন"
+  override val editShoppingDialogTitle = "আইটেম সম্পাদনা"
+  override val itemNameLabel = "কী কিনতে হবে?"
+  override val itemNamePlaceholder = "যেমন: চাল ৫ কেজি, দুধ, ওষুধ"
+  override val estimatedPriceLabel = "আনুমানিক দাম (৳)"
+  override val estimatedPricePlaceholder = "যেমন: ৩৫০"
+  override val shopOptionalLabel = "দোকান / বাজার (ঐচ্ছিক)"
+  override val shopOptionalPlaceholder = "যেমন: কাঁচাবাজার"
+  override val clearBoughtDialogTitle = "কেনা আইটেমগুলো মুছবেন?"
+  override val clearBoughtDialogMsg = "কেনার তালিকা থেকে সব কেনা হয়ে যাওয়া আইটেম মুছে ফেলা হবে (যোগ হওয়া খরচ অপরিবর্তিত থাকবে)।"
+  override val autoBackupTitle = "অটো ব্যাকআপ (Google Drive)"
+  override val autoBackupDesc = "আপনার ব্যক্তিগত Google Drive appDataFolder-এ নিরাপদে স্বয়ংক্রিয় JSON ব্যাকআপ রাখুন"
+  override val signInGoogleButton = "Google দিয়ে সাইন-ইন করুন"
+  override val signedInAsPrefix = "যুক্ত অ্যাকাউন্ট:"
+  override val signOutGoogleButton = "সাইন-আউট"
+  override val backupFrequencyLabel = "ব্যাকআপ নেওয়ার সময়সূচি"
+  override val freqEveryDay = "প্রতিদিন"
+  override val freqEvery3Days = "প্রতি ৩ দিনে"
+  override val freqEvery7Days = "প্রতি ৭ দিনে"
+  override val freqOff = "বন্ধ"
+  override val backupToDriveNowButton = "এখনই Drive-এ ব্যাকআপ নিন"
+  override val restoreFromDriveButton = "Google Drive থেকে রিস্টোর করুন"
+  override val restoreFromDriveConfirmTitle = "Google Drive থেকে রিস্টোর করবেন?"
+  override val lastBackupLabelPrefix = "Last backup:"
+  override val backupAndRestoreTitle = "ম্যানুয়াল ব্যাকআপ ও রিস্টোর"
+  override val backupAndRestoreDesc = "সব খরচ, কেনাকাটার তালিকা ও বাজেট JSON ফাইলে সংরক্ষণ করুন"
+  override val lastBackupDateLabel = "সর্বশেষ ব্যাকআপের তারিখ"
+  override val noBackupYet = "এখনও কোনো ব্যাকআপ নেওয়া হয়নি"
+  override val todayText = "আজ"
+  override val oneDayAgoText = "১ দিন আগে"
+  override val daysAgoSuffix = "দিন আগে"
+  override val countExpenses = "খরচ"
+  override val countShopping = "কেনার তালিকা"
+  override val countBudgets = "বাজেট"
+  override val backupButtonLabel = "ব্যাকআপ নিন (Backup)"
+  override val restoreButtonLabel = "রিস্টোর করুন (Restore)"
+  override val backupFileNamePrefix = "ফাইলের নাম:"
+  override val restoreConfirmTitle = "ব্যাকআপ রিস্টোর করবেন?"
+  override val restoreConfirmBodyIntro = "রিস্টোর করলে বর্তমানের সব ডেটা মুছে নিচের ডেটাগুলো প্রতিস্থাপিত হবে:"
+  override val restoreBackupDatePrefix = "ব্যাকআপের তারিখ:"
+  override val restoreConfirmQuestion = "আপনি কি নিশ্চিত?"
+  override val restoreConfirmYes = "হ্যাঁ, রিস্টোর করুন"
+  override val appearanceTitle = "অ্যাপ থিম"
+  override val darkModeTitle = "ডার্ক মোড"
+  override val darkModeOnDesc = "বর্তমানে ডার্ক মোড চালু আছে"
+  override val darkModeOffDesc = "বর্তমানে লাইট মোড চালু আছে"
+  override val languageTitle = "অ্যাপের ভাষা / Language"
+  override val languageDesc = "আপনার পছন্দের ভাষা নির্বাচন করুন"
+  override val securityTitle = "অ্যাপ লক ও নিরাপত্তা"
+  override val securityDesc = "৪-সংখ্যার পিন বা বায়োমেট্রিক দিয়ে আপনার ব্যক্তিগত হিসাব সুরক্ষিত রাখুন"
+  override val pinLockActive = "৪-সংখ্যার পিন লক চালু আছে"
+  override val pinLockInactive = "অ্যাপ লক বন্ধ আছে"
+  override val setPinButton = "৪-সংখ্যার পিন সেট করুন"
+  override val changePinButton = "পিন পরিবর্তন"
+  override val removePinButton = "পিন লক বন্ধ করুন"
+  override val biometricUnlockTitle = "বায়োমেট্রিক আনলক (ফিঙ্গারপ্রিন্ট / ফেস)"
+  override val biometricAvailableDesc = "অ্যাপ খোলার সময় ফিঙ্গারপ্রিন্ট বা ফেস দিয়ে দ্রুত আনলক করুন"
+  override val biometricUnavailableDesc = "এই ডিভাইসে কোনো বায়োমেট্রিক সেটআপ করা নেই"
+  override val biometricNeedsPinDesc = "বায়োমেট্রিক চালু করতে আগে ৪-সংখ্যার পিন সেট করুন"
+  override val lockNowButton = "এখনই অ্যাপ লক করুন"
+  override val lockScreenTitle = "খরচখাতা সুরক্ষিত"
+  override val lockScreenSubtitle = "চালিয়ে যেতে আপনার ৪-সংখ্যার পিন লিখুন"
+  override val wrongPinError = "ভুল পিন! আবার চেষ্টা করুন"
+  override val unlockWithBiometric = "বায়োমেট্রিক দিয়ে আনলক"
+  override val biometricPromptTitle = "খরচখাতা আনলক করুন"
+  override val biometricPromptSubtitle = "আপনার খরচের হিসাব দেখতে ফিঙ্গারপ্রিন্ট বা ফেস ব্যবহার করুন"
+  override val biometricPromptCancel = "পিন ব্যবহার করুন"
+  override val pinSetupEnterTitle = "নতুন ৪-সংখ্যার পিন দিন"
+  override val pinSetupConfirmTitle = "পিনটি আবার লিখে নিশ্চিত করুন"
+  override val pinVerifyCurrentTitle = "বর্তমান ৪-সংখ্যার পিন লিখুন"
+  override val pinRemoveVerifyTitle = "লক বন্ধ করতে বর্তমান পিন লিখুন"
+  override val pinMismatchError = "দুটি পিন মেলেনি! আবার চেষ্টা করুন"
+  override val pinDigitsHint = "৪টি সংখ্যা লিখুন"
+  override val toggleThemeCd = "লাইট বা ডার্ক মোড পরিবর্তন করুন"
+  override val toggleLanguageCd = "ভাষা পরিবর্তন করুন (বাংলা / English)"
+  override val profileTitle = "প্রোফাইল"
+  override val openProfileCd = "প্রোফাইল খুলুন"
+  override val editPhotoCd = "প্রোফাইল ছবি পরিবর্তন করুন"
+  override val changePhotoAction = "গ্যালারি থেকে ছবি বাছুন"
+  override val removePhotoAction = "কাস্টম ছবি সরান"
+  override val photoOptionsTitle = "প্রোফাইল ছবি"
+  override val welcomeNameTitle = "আপনার নাম কী?"
+  override val welcomeNameSubtitle = "আপনার ব্যক্তিগত হিসাব ও প্রোফাইল সাজাতে আপনার নাম লিখুন।"
+  override val nameLabel = "আপনার নাম"
+  override val namePlaceholder = "যেমন: পিয়াশ হোসেন"
+  override val nameRequiredError = "অনুগ্রহ করে আপনার নাম লিখুন"
+  override val continueAction = "শুরু করুন"
+  override val homeGreetingPrefix = "আসসালামু আলাইকুম,"
+  override val defaultBudgetLabel = "ডিফল্ট মাসিক বাজেট (৳)"
+  override val defaultBudgetPlaceholder = "যেমন: ২০০০০"
+  override val defaultBudgetHelper = "নতুন মাস শুরু হলে বা কোনো মাসের বাজেট না থাকলে এটি ব্যবহৃত হবে (হোম বাজেটের সাথে যুক্ত)।"
+  override val monthQuickSummaryTitle = "এই মাসের সংক্ষিপ্ত হিসাব"
+  override val googleAccountSectionTitle = "Google অ্যাকাউন্ট ও অটো ব্যাকআপ"
+  override val autoBackupStatusActive = "অটো ব্যাকআপ চালু আছে"
+  override val autoBackupStatusOff = "অটো ব্যাকআপ বন্ধ আছে"
+  override val appearanceAndLanguageTitle = "থিম ও ভাষা"
+  override val securityAndDataLinksTitle = "নিরাপত্তা ও ডেটা ব্যবস্থাপনা"
+  override val pinAndBiometricLinkTitle = "পিন লক ও বায়োমেট্রিক সেটিংস"
+  override val pinAndBiometricLinkDesc = "৪-সংখ্যার পিন, ফিঙ্গারপ্রিন্ট বা ফেস লক পরিচালনা করুন"
+  override val manualBackupLinkTitle = "ম্যানুয়াল ব্যাকআপ ও রিস্টোর"
+  override val manualBackupLinkDesc = "JSON ফাইল হিসেবে ব্যাকআপ সংরক্ষণ বা রিস্টোর করুন"
+  override val exportCsvButton = "CSV এক্সপোর্ট করুন"
+  override val exportCsvDesc = "সব খরচ Excel-এ খোলার উপযোগী CSV ফাইল হিসেবে সংরক্ষণ করুন"
+  override val deleteAllDataButton = "সব ডেটা মুছে ফেলুন"
+  override val deleteAllConfirm1Title = "সব ডেটা মুছে ফেলতে চান?"
+  override val deleteAllConfirm1Msg = "এটি করলে আপনার সব খরচ, কেনাকাটার তালিকা, মাসিক বাজেট, প্রোফাইল তথ্য এবং পিন লক মুছে যাবে।"
+  override val deleteAllConfirm2Title = "শেষ নিশ্চিতকরণ!"
+  override val deleteAllConfirm2Msg = "মুছে ফেলা সব ডেটা আর ফিরিয়ে আনা যাবে না (যদি না আপনার কাছে ব্যাকআপ থাকে)। আপনি কি পুরোপুরি নিশ্চিত?"
+  override val deleteAllConfirmContinueButton = "হ্যাঁ, এগিয়ে যান"
+  override val deleteAllConfirmFinalButton = "স্থায়ীভাবে সব মুছুন"
+  override val profileUpdatedToast = "প্রোফাইল তথ্য সংরক্ষিত হয়েছে"
+  override val backCd = "পিছনে যান"
+  override val pieRangeThisMonth = "এই মাস"
+  override val pieRangeThisWeek = "এই সপ্তাহ"
+  override val pieRangeLast7Days = "গত ৭ দিন"
+  override val pieRangeLast30Days = "গত ৩০ দিন"
+  override val pieRangeCustom = "তারিখ বাছুন"
+  override val pieCustomRangeDialogTitle = "তারিখের সীমা নির্বাচন করুন"
+  override val pieNoExpensesInRange = "নির্বাচিত সময়ের মধ্যে কোনো খরচ নেই।"
+  override val pieVsPrevPeriodUpSuffix = "বেশি আগের তুলনায়"
+  override val pieVsPrevPeriodDownSuffix = "কম আগের তুলনায়"
+  override val pieVsPrevPeriodSame = "আগের সময়ের সমান"
+  override val pieEntriesCountLabel = "এন্ট্রি"
+  override val countTodos = "টু-ডু কাজ"
+  override val todoFilterAll = "সব"
+  override val todoFilterToday = "আজ"
+  override val todoFilterUpcoming = "আসন্ন"
+  override val todoFilterCompleted = "সম্পন্ন"
+  override val todoSortByDateAsc = "তারিখ (আগে)"
+  override val todoSortByDateDesc = "তারিখ (পরে)"
+  override val todoCompletedSectionTitle = "সম্পন্ন"
+  override val todoRemindersHeader = "আজকের ও বকেয়া রিমাইন্ডার"
+  override val todoOverdueBadge = "সময় পেরিয়েছে"
+  override val todoTodayBadge = "আজ"
+  override val todoOfflineSavedHint = "অফলাইন • সাধারণ নোটিফিকেশন রিমাইন্ডার"
+  override val todoAddButton = "নতুন কাজ"
+  override val todoEmptyTitle = "কোনো কাজ যোগ করা হয়নি"
+  override val todoEmptyDesc = "করার কাজ লিখে রাখুন এবং চাইলে রিমাইন্ডার তারিখ ও সময় সেট করুন।"
+  override val todoEmptyFilteredTitle = "এই ফিল্টারে কোনো কাজ নেই"
+  override val todoEmptyFilteredDesc = "অন্য ফিল্টার দেখুন বা নতুন কাজ যোগ করুন।"
+  override val todoTitleLabel = "কাজের শিরোনাম"
+  override val todoTitleError = "কাজের শিরোনাম লিখুন"
+  override val todoNoteLabel = "নোট (ঐচ্ছিক)"
+  override val todoNotePlaceholder = "সংক্ষিপ্ত নোট লিখুন..."
+  override val todoReminderButtonCd = "রিমাইন্ডার সেট বা পরিবর্তন করুন"
+  override val todoReminderDialogTitle = "রিমাইন্ডার সেট করুন"
+  override val todoReminderDateLabel = "তারিখ"
+  override val todoReminderTimeLabel = "সময়"
+  override val todoReminderRepeatLabel = "পুনরাবৃত্তি"
+  override val todoClearReminderButton = "রিমাইন্ডার সরান"
+  override val todoSaveReminderButton = "রিমাইন্ডার সংরক্ষণ"
+  override val todoMarkDoneCd = "সম্পন্ন হিসেবে চিহ্নিত করুন"
+  override val todoDeletedMsg = "কাজ মুছে ফেলা হয়েছে"
+  override val undoAction = "ফিরিয়ে আনুন"
+  override val todoEditTitle = "কাজ সম্পাদনা"
+  override val todoNewTitle = "নতুন কাজ যোগ করুন"
+  override val manageCategoriesTitle = "খরচের ক্যাটাগরি"
+  override val manageCategoriesDesc = "নিজের মতো নতুন ক্যাটাগরি তৈরি করুন বা আগেরগুলো এডিট করুন"
+  override val addCategoryButton = "নতুন ক্যাটাগরি যোগ করুন"
+  override val editCategoryTitle = "ক্যাটাগরি এডিট করুন"
+  override val newCategoryTitle = "নতুন ক্যাটাগরি তৈরি করুন"
+  override val categoryNameInputLabel = "ক্যাটাগরির নাম *"
+  override val categoryNameInputPlaceholder = "যেমন: শিক্ষা, শখ, উপহার"
+  override val categoryNameError = "ক্যাটাগরির নাম লিখুন"
+  override val categoryPlaceLabelInput = "জায়গা / প্রতিষ্ঠানের লেবেল (ঐচ্ছিক)"
+  override val categoryPlaceLabelPlaceholder = "যেমন: স্কুল / কোচিং, দোকান"
+  override val categoryExampleInputLabel = "উদাহরণ ইঙ্গিত (ঐচ্ছিক)"
+  override val categoryExamplePlaceholder = "যেমন: বই, খাতা, টিউশন ফি"
+  override val categoryIconLabel = "আইকন বাছুন"
+  override val categoryColorLabel = "রঙ বাছুন"
+  override val customCategoryBadge = "কাস্টম"
+  override val editedBuiltInBadge = "সম্পাদিত"
+  override val resetToDefaultButton = "রিসেট"
+  override val deleteCategoryTitle = "ক্যাটাগরি মুছে ফেলবেন?"
+  override val deleteCategoryConfirmMsg = "এই ক্যাটাগরি মুছে ফেললে এর অধীনে থাকা সব খরচ 'অন্যান্য' ক্যাটাগরিতে চলে যাবে।"
+  override val draftRestoredLabel = "ড্রাফট পুনরুদ্ধার করা হয়েছে"
+  override val clearFormButton = "মুছুন"
+  override val clearDraftConfirmTitle = "সব মুছে ফেলবেন?"
+  override val clearDraftConfirmMessage = "ফর্মের লেখা সব তথ্য এবং সংরক্ষিত ড্রাফট মুছে যাবে।"
+  override val clearDraftConfirmYes = "হ্যাঁ, মুছুন"
+  override val closeSheetCd = "বন্ধ করুন"
+  override val loadMoreButton = "আরও দেখুন"
+  override val loadingAppText = "লোড হচ্ছে..."
+  override val unexpectedErrorMsg = "দুঃখিত! একটি সমস্যা হয়েছে। আবার চেষ্টা করুন।"
+
+  override val notifSettingsTitle = "নোটিফিকেশন সেটিংস"
+  override val notifSettingsDesc = "কাজের রিমাইন্ডারের শব্দ, ভাইব্রেশন এবং চ্যানেল পরিচালনা করুন"
+  override val notifWarningAppDisabledTitle = "অ্যাপের নোটিফিকেশন বন্ধ আছে"
+  override val notifWarningAppDisabledDesc = "কাজের রিমাইন্ডার পেতে নোটিফিকেশন অনুমতি চালু করুন।"
+  override val notifWarningChannelMutedTitle = "একটি নোটিফিকেশন চ্যানেল মিউট বা বন্ধ"
+  override val notifWarningChannelMutedDesc = "শব্দসহ রিমাইন্ডার পেতে চ্যানেলটি সক্রিয় করুন এবং শব্দ চালু রাখুন।"
+  override val notifWarningFixButton = "ঠিক করুন"
+  override val notifChannelRemindersName = "কাজের রিমাইন্ডার"
+  override val notifChannelRemindersDesc = "উচ্চ গুরুত্ব • শব্দ ও ভাইব্রেশন"
+  override val notifStatusActive = "সক্রিয়"
+  override val notifStatusMutedOrOff = "মিউট / বন্ধ"
+  override val notifChannelSettingsButton = "চ্যানেল"
+  override val notifTestButton = "টেস্ট নোটিফিকেশন"
+  override val notifTestSentSuccess = "টেস্ট নোটিফিকেশন পাঠানো হয়েছে (শব্দ ও ভাইব্রেশনসহ)"
+  override val notifTestBlockedError = "নোটিফিকেশন অনুমতি বন্ধ আছে — আগে অনুমতি চালু করুন"
+  override val notifDndSilentTip = "টিপস: ফোন সাইলেন্ট, ভাইব্রেট বা Do Not Disturb (DND) মোডে থাকলে রিমাইন্ডারের শব্দ বাজবে না। সময়মতো নোটিফিকেশন শুনতে ভলিউম চালু রাখুন এবং DND সেটিংস দেখুন।"
+  override val notifPermScreenTitle = "নোটিফিকেশন অনুমতি প্রয়োজন"
+  override val notifPermScreenDesc = "আপনার কাজের রিমাইন্ডার ও ১০ মিনিট স্নুজ নোটিফিকেশন শব্দ ও ভাইব্রেশনসহ দেখাতে নোটিফিকেশন অনুমতি প্রয়োজন।"
+  override val notifPermRationaleTitle = "রিমাইন্ডার নোটিফিকেশন চালু করবেন?"
+  override val notifPermRationaleDesc = "আপনার নির্ধারিত কাজের সময় হলে ফোনে একটি সাধারণ নোটিফিকেশন (শব্দ ও ভাইব্রেশনসহ) পাঠানোর জন্য নোটিফিকেশন অনুমতি প্রয়োজন।"
+  override val notifPermAllowButton = "অনুমতি দিন"
+  override val notifPermOpenSettingsButton = "সেটিংস খুলুন"
+  override val notifPermLaterButton = "পরে করব"
+  override val notifBannerMissingTitle = "নোটিফিকেশন অনুমতি বন্ধ আছে"
+  override val notifBannerMissingDesc = "নির্ধারিত কাজের রিমাইন্ডার নোটিফিকেশন পেতে অনুমতি চালু করুন।"
+}
+
+object EnglishStrings : AppStrings {
+  override val appName = "KhorochKhata"
+  override val navHome = "Home"
+  override val navShopping = "Shopping"
+  override val navTasks = "Tasks"
+  override val navReport = "Report"
+  override val navSettings = "Settings"
+  override val titleHome = "KhorochKhata"
+  override val titleShopping = "Shopping List"
+  override val titleTasks = "To-do List"
+  override val titleReport = "Monthly Report"
+  override val titleSettings = "Settings & Security"
+  override val offlineBadge = "Offline"
+  override val offlineFullTitle = "100% Offline Local Storage"
+  override val offlineFullDesc = "All your expenses, shopping items, and budgets are stored locally on your device and work without internet."
+  override val todayTotalLabel = "Today's Total Spending"
+  override val entriesCountSuffix = " entries"
+  override val neededLabel = "Needed"
+  override val unneededLabel = "Not Needed"
+  override val todayExpensesTab = "Today"
+  override val monthAllTab = "All Month"
+  override val todayExpensesHeading = "Today's Expenses"
+  override val monthExpensesSuffix = " Expenses"
+  override val monthlyTotalPrefix = "Month Total:"
+  override val allCategoriesChip = "All"
+  override val searchPlaceholder = "Search (expense name, place, note)..."
+  override val clearSearchCd = "Clear search"
+  override val noSearchResultsTitle = "No matching expenses found"
+  override val noSearchResultsTip = "Try another expense name, place, or category keyword."
+  override val emptyTodayTitle = "No expenses logged today"
+  override val emptyMonthTitle = "No expenses found for this month"
+  override val emptyExpensesTip = "Tap the large + button below to record an expense in seconds."
+  override val addExpenseButton = "Add Expense"
+  override val addExpenseCd = "Add new expense"
+  override val newExpenseTitle = "Add New Expense"
+  override val editExpenseTitle = "Edit Expense"
+  override val amountLabel = "Amount (৳)"
+  override val amountPlaceholder = "e.g. 250"
+  override val amountError = "Enter a valid amount greater than 0"
+  override val selectCategoryFirstHint = "Select a category first"
+  override val categoryError = "Please select a category"
+  override val expenseItemNameLabel = "Expense name"
+  override val expenseItemNameError = "Please enter an expense name"
+  override val suggestionsLabel = "Suggestions:"
+  override val expenseTypeLabel = "Necessity"
+  override val categoryLabel = "Category"
+  override val placeLabel = "Place / Shop Name"
+  override val placePlaceholder = "e.g. Swapno, Bazaar, Rickshaw"
+  override val noteLabel = "Note (Optional)"
+  override val notePlaceholder = "Extra details..."
+  override val datePrefix = "Date:"
+  override val todayChip = "Today"
+  override val yesterdayChip = "Yesterday"
+  override val pickDateButton = "Pick Date"
+  override val saveExpenseButton = "Save Expense"
+  override val updateExpenseButton = "Save Changes"
+  override val doneKeyboardButton = "Done"
+  override val discardDialogTitle = "Discard changes?"
+  override val discardDialogMessage = "Your entered details are not saved yet. Leaving now will discard them."
+  override val discardConfirmYes = "Discard"
+  override val discardConfirmNo = "Keep Editing"
+  override val okAction = "OK"
+  override val cancelAction = "Cancel"
+  override val saveAction = "Save"
+  override val editAction = "Edit"
+  override val deleteAction = "Delete"
+  override val confirmDeleteButton = "Delete"
+  override val deleteExpenseTitle = "Delete Expense?"
+  override val deleteExpenseWarningSuffix = "will be permanently removed."
+  override val prevMonthCd = "Previous month"
+  override val nextMonthCd = "Next month"
+  override val monthlyBudgetPrefix = "Monthly Budget"
+  override val remainingLabel = "Remaining:"
+  override val overBudgetLabel = "Over budget:"
+  override val budgetNotSet = "No budget limit set yet"
+  override val setBudgetShort = "Set Budget"
+  override val editBudgetShort = "Edit"
+  override val budgetWarning80 = "Warning! You have spent over 80% of your monthly budget."
+  override val budgetExceeded = "Alert! You have exceeded this month's budget limit!"
+  override val budgetDialogTitleSuffix = " Budget"
+  override val budgetDialogDesc = "Set a monthly spending limit. You will see a warning once spending reaches 80%."
+  override val budgetLimitLabel = "Monthly Budget (৳)"
+  override val budgetLimitPlaceholder = "e.g. 20000"
+  override val neededVsUnneededTitle = "Needed vs Not Needed"
+  override val categorySpendingTitle = "Spending by Category"
+  override val noChartData = "No expenses this month to display in chart."
+  override val totalSpentLabel = "Total Spent"
+  override val topPurchasedItemsTitle = "Top Expenses by Name"
+  override val noPurchasedItemsData = "No expense names recorded this month yet."
+  override val placeTopSpendingTitle = "Top Spending by Place / Shop"
+  override val noPlaceData = "No place data recorded yet."
+  override val timesSuffix = "times"
+  override val unspecifiedPlace = "Unspecified Place"
+  override val dailyChartTitle = "Daily Spending Chart"
+  override val avgPrefix = "Avg:"
+  override val noDailyData = "No daily expenses this month."
+  override val reportMonthTotalSuffix = " Total Spent"
+  override val dailyAvgLabel = "Daily Average"
+  override val totalEntriesLabel = "Total Entries"
+  override val shoppingTitle = "Shopping List"
+  override val pendingCountLabel = "Pending:"
+  override val estimatedLabel = "Est:"
+  override val addShoppingItemButton = "Add Shopping Item"
+  override val fabAddItemLabel = "Add Item"
+  override val shoppingTip = "Tip: Tick an item (✓) when bought — it automatically converts into today's expense!"
+  override val emptyShoppingTitle = "Shopping list is empty"
+  override val emptyShoppingDesc = "Add items with estimated prices before heading out to shop."
+  override val boughtSectionLabel = "Bought"
+  override val clearAllBought = "Clear Bought"
+  override val addedToExpenseBadge = "Added to Expense"
+  override val markBoughtCd = "Mark as bought"
+  override val markUnboughtCd = "Bought"
+  override val addShoppingDialogTitle = "Add Shopping Item"
+  override val editShoppingDialogTitle = "Edit Item"
+  override val itemNameLabel = "Item Name"
+  override val itemNamePlaceholder = "e.g. Rice 5kg, Milk, Medicine"
+  override val estimatedPriceLabel = "Estimated Price (৳)"
+  override val estimatedPricePlaceholder = "e.g. 350"
+  override val shopOptionalLabel = "Shop / Market (Optional)"
+  override val shopOptionalPlaceholder = "e.g. Local Market"
+  override val clearBoughtDialogTitle = "Clear Bought Items?"
+  override val clearBoughtDialogMsg = "All checked-off items will be removed from your shopping list (already logged expenses will remain)."
+  override val autoBackupTitle = "Auto Backup (Google Drive)"
+  override val autoBackupDesc = "Automatically store a single JSON backup in your private Google Drive appDataFolder"
+  override val signInGoogleButton = "Sign in with Google"
+  override val signedInAsPrefix = "Connected:"
+  override val signOutGoogleButton = "Sign Out"
+  override val backupFrequencyLabel = "Auto Backup Frequency"
+  override val freqEveryDay = "Every day"
+  override val freqEvery3Days = "Every 3 days"
+  override val freqEvery7Days = "Every 7 days"
+  override val freqOff = "Off"
+  override val backupToDriveNowButton = "Backup to Drive Now"
+  override val restoreFromDriveButton = "Restore from Google Drive"
+  override val restoreFromDriveConfirmTitle = "Restore from Google Drive?"
+  override val lastBackupLabelPrefix = "Last backup:"
+  override val backupAndRestoreTitle = "Manual Backup & Restore"
+  override val backupAndRestoreDesc = "Export all expenses, shopping list, and budgets as JSON"
+  override val lastBackupDateLabel = "Last Backup Date"
+  override val noBackupYet = "No backup taken yet"
+  override val todayText = "Today"
+  override val oneDayAgoText = "1 day ago"
+  override val daysAgoSuffix = "days ago"
+  override val countExpenses = "Expenses"
+  override val countShopping = "Shopping"
+  override val countBudgets = "Budgets"
+  override val backupButtonLabel = "Backup Data (JSON)"
+  override val restoreButtonLabel = "Restore Data"
+  override val backupFileNamePrefix = "File name:"
+  override val restoreConfirmTitle = "Restore from Backup?"
+  override val restoreConfirmBodyIntro = "Restoring will replace all current data with the contents of this backup:"
+  override val restoreBackupDatePrefix = "Backup date:"
+  override val restoreConfirmQuestion = "Are you sure you want to continue?"
+  override val restoreConfirmYes = "Yes, Restore"
+  override val appearanceTitle = "Appearance"
+  override val darkModeTitle = "Dark Mode"
+  override val darkModeOnDesc = "Dark theme is currently active"
+  override val darkModeOffDesc = "Light theme is currently active"
+  override val languageTitle = "App Language / ভাষা"
+  override val languageDesc = "Choose your preferred display language"
+  override val securityTitle = "App Lock & Security"
+  override val securityDesc = "Protect your personal expenses with a 4-digit PIN or biometric unlock"
+  override val pinLockActive = "4-digit PIN lock is enabled"
+  override val pinLockInactive = "App lock is turned off"
+  override val setPinButton = "Set 4-Digit PIN"
+  override val changePinButton = "Change PIN"
+  override val removePinButton = "Disable PIN Lock"
+  override val biometricUnlockTitle = "Biometric Unlock (Fingerprint / Face)"
+  override val biometricAvailableDesc = "Unlock quickly with your fingerprint or face on launch"
+  override val biometricUnavailableDesc = "No biometric sensor or credential enrolled on this device"
+  override val biometricNeedsPinDesc = "Set a 4-digit PIN first to enable biometric unlock"
+  override val lockNowButton = "Lock App Now"
+  override val lockScreenTitle = "KhorochKhata Locked"
+  override val lockScreenSubtitle = "Enter your 4-digit PIN to unlock"
+  override val wrongPinError = "Incorrect PIN! Please try again"
+  override val unlockWithBiometric = "Unlock with Biometric"
+  override val biometricPromptTitle = "Unlock KhorochKhata"
+  override val biometricPromptSubtitle = "Verify your identity to access your expenses"
+  override val biometricPromptCancel = "Use PIN"
+  override val pinSetupEnterTitle = "Enter New 4-Digit PIN"
+  override val pinSetupConfirmTitle = "Confirm Your 4-Digit PIN"
+  override val pinVerifyCurrentTitle = "Enter Current 4-Digit PIN"
+  override val pinRemoveVerifyTitle = "Enter Current PIN to Disable Lock"
+  override val pinMismatchError = "PINs do not match! Please try again"
+  override val pinDigitsHint = "Enter 4 digits"
+  override val toggleThemeCd = "Toggle Light or Dark mode"
+  override val toggleLanguageCd = "Switch language (বাংলা / English)"
+  override val profileTitle = "Profile"
+  override val openProfileCd = "Open Profile"
+  override val editPhotoCd = "Edit profile photo"
+  override val changePhotoAction = "Choose Photo from Gallery"
+  override val removePhotoAction = "Remove Custom Photo"
+  override val photoOptionsTitle = "Profile Photo"
+  override val welcomeNameTitle = "আপনার নাম কী?"
+  override val welcomeNameSubtitle = "Enter your name to personalize your expense tracker and home greeting."
+  override val nameLabel = "Your Name"
+  override val namePlaceholder = "e.g. Piash Hossain"
+  override val nameRequiredError = "Please enter your name"
+  override val continueAction = "Continue"
+  override val homeGreetingPrefix = "Assalamu Alaikum,"
+  override val defaultBudgetLabel = "Default Monthly Budget (৳)"
+  override val defaultBudgetPlaceholder = "e.g. 20000"
+  override val defaultBudgetHelper = "Automatically linked to your Home & Report budget card for each month."
+  override val monthQuickSummaryTitle = "This Month's Quick Summary"
+  override val googleAccountSectionTitle = "Google Account & Auto Backup"
+  override val autoBackupStatusActive = "Auto backup enabled"
+  override val autoBackupStatusOff = "Auto backup turned off"
+  override val appearanceAndLanguageTitle = "Appearance & Language"
+  override val securityAndDataLinksTitle = "Security & Data"
+  override val pinAndBiometricLinkTitle = "PIN Lock & Biometric Settings"
+  override val pinAndBiometricLinkDesc = "Manage your 4-digit PIN and fingerprint/face unlock"
+  override val manualBackupLinkTitle = "Manual Backup & Restore"
+  override val manualBackupLinkDesc = "Export or restore full JSON backup files"
+  override val exportCsvButton = "Export to CSV"
+  override val exportCsvDesc = "Save all your expenses as a spreadsheet-ready CSV file"
+  override val deleteAllDataButton = "Delete All Data"
+  override val deleteAllConfirm1Title = "Delete all app data?"
+  override val deleteAllConfirm1Msg = "This will erase all expenses, shopping list items, budgets, profile info, and PIN settings."
+  override val deleteAllConfirm2Title = "Final Confirmation"
+  override val deleteAllConfirm2Msg = "This action cannot be undone unless you have a backup. Are you completely sure you want to delete everything?"
+  override val deleteAllConfirmContinueButton = "Yes, Continue"
+  override val deleteAllConfirmFinalButton = "Permanently Delete All"
+  override val profileUpdatedToast = "Profile saved"
+  override val backCd = "Back"
+  override val pieRangeThisMonth = "This Month"
+  override val pieRangeThisWeek = "This Week"
+  override val pieRangeLast7Days = "Last 7 Days"
+  override val pieRangeLast30Days = "Last 30 Days"
+  override val pieRangeCustom = "Custom"
+  override val pieCustomRangeDialogTitle = "Select Date Range"
+  override val pieNoExpensesInRange = "No expenses in the selected date range."
+  override val pieVsPrevPeriodUpSuffix = "higher vs prior"
+  override val pieVsPrevPeriodDownSuffix = "lower vs prior"
+  override val pieVsPrevPeriodSame = "Same as prior period"
+  override val pieEntriesCountLabel = "entries"
+  override val countTodos = "To-dos"
+  override val todoFilterAll = "All"
+  override val todoFilterToday = "Today"
+  override val todoFilterUpcoming = "Upcoming"
+  override val todoFilterCompleted = "Completed"
+  override val todoSortByDateAsc = "Date (Earliest)"
+  override val todoSortByDateDesc = "Date (Latest)"
+  override val todoCompletedSectionTitle = "Completed"
+  override val todoRemindersHeader = "Overdue & Today's Reminders"
+  override val todoOverdueBadge = "Overdue"
+  override val todoTodayBadge = "Today"
+  override val todoOfflineSavedHint = "Offline • Reminder Notifications"
+  override val todoAddButton = "New Task"
+  override val todoEmptyTitle = "No tasks yet"
+  override val todoEmptyDesc = "Add a to-do task and optionally pick a date and time for a reminder."
+  override val todoEmptyFilteredTitle = "No tasks in this filter"
+  override val todoEmptyFilteredDesc = "Switch filter or add a new to-do task."
+  override val todoTitleLabel = "Task title"
+  override val todoTitleError = "Please enter a task title"
+  override val todoNoteLabel = "Note (Optional)"
+  override val todoNotePlaceholder = "Add a short note..."
+  override val todoReminderButtonCd = "Set or edit reminder"
+  override val todoReminderDialogTitle = "Set Reminder"
+  override val todoReminderDateLabel = "Date"
+  override val todoReminderTimeLabel = "Time"
+  override val todoReminderRepeatLabel = "Repeat"
+  override val todoClearReminderButton = "Remove Reminder"
+  override val todoSaveReminderButton = "Save Reminder"
+  override val todoMarkDoneCd = "Mark done"
+  override val todoDeletedMsg = "Task deleted"
+  override val undoAction = "Undo"
+  override val todoEditTitle = "Edit Task"
+  override val todoNewTitle = "New Task"
+  override val manageCategoriesTitle = "Expense Categories"
+  override val manageCategoriesDesc = "Create your own categories or customize existing ones"
+  override val addCategoryButton = "Add Custom Category"
+  override val editCategoryTitle = "Edit Category"
+  override val newCategoryTitle = "Create Custom Category"
+  override val categoryNameInputLabel = "Category Name *"
+  override val categoryNameInputPlaceholder = "e.g. Education, Hobby, Gifts"
+  override val categoryNameError = "Please enter a category name"
+  override val categoryPlaceLabelInput = "Place / Institution Label (Optional)"
+  override val categoryPlaceLabelPlaceholder = "e.g. School / Coaching, Shop"
+  override val categoryExampleInputLabel = "Example Hint (Optional)"
+  override val categoryExamplePlaceholder = "e.g. Books, notebook, tuition fee"
+  override val categoryIconLabel = "Choose Icon"
+  override val categoryColorLabel = "Choose Color"
+  override val customCategoryBadge = "Custom"
+  override val editedBuiltInBadge = "Edited"
+  override val resetToDefaultButton = "Reset"
+  override val deleteCategoryTitle = "Delete Category?"
+  override val deleteCategoryConfirmMsg = "Deleting this category will safely move any linked expenses to 'Other'."
+  override val draftRestoredLabel = "Draft restored"
+  override val clearFormButton = "Clear"
+  override val clearDraftConfirmTitle = "Clear all fields?"
+  override val clearDraftConfirmMessage = "All entered fields and the saved draft will be cleared."
+  override val clearDraftConfirmYes = "Clear"
+  override val closeSheetCd = "Close"
+  override val loadMoreButton = "Show more"
+  override val loadingAppText = "Loading..."
+  override val unexpectedErrorMsg = "Something went wrong. Please try again."
+
+  override val notifSettingsTitle = "Notification Settings"
+  override val notifSettingsDesc = "Manage sound, vibration, and system channels for task reminders"
+  override val notifWarningAppDisabledTitle = "Notifications are disabled"
+  override val notifWarningAppDisabledDesc = "Enable notification permission to receive task reminders."
+  override val notifWarningChannelMutedTitle = "A notification channel is muted or off"
+  override val notifWarningChannelMutedDesc = "Turn on sound and importance for the muted channel so reminder notifications work."
+  override val notifWarningFixButton = "Fix Now"
+  override val notifChannelRemindersName = "Task Reminders"
+  override val notifChannelRemindersDesc = "High importance • Sound & vibration"
+  override val notifStatusActive = "Active"
+  override val notifStatusMutedOrOff = "Muted / Off"
+  override val notifChannelSettingsButton = "Settings"
+  override val notifTestButton = "Test Notification"
+  override val notifTestSentSuccess = "Test notification sent with sound & vibration"
+  override val notifTestBlockedError = "Notifications are blocked — allow permission first"
+  override val notifDndSilentTip = "Tip: If your phone is in Silent, Vibrate, or Do Not Disturb (DND) mode, reminder sounds will not play. Keep notification volume on and check DND settings."
+  override val notifPermScreenTitle = "Notification Permission Needed"
+  override val notifPermScreenDesc = "Allow notifications so your task reminders and 10-minute snooze notifications appear with sound and vibration."
+  override val notifPermRationaleTitle = "Allow Task Reminder Notifications?"
+  override val notifPermRationaleDesc = "We need notification permission to send a simple notification (with sound and vibration) when your scheduled task reminder is due."
+  override val notifPermAllowButton = "Allow"
+  override val notifPermOpenSettingsButton = "Open Settings"
+  override val notifPermLaterButton = "Later"
+  override val notifBannerMissingTitle = "Notifications are off"
+  override val notifBannerMissingDesc = "Enable notification permission so scheduled reminders can notify you."
+}
+
+val LocalAppStrings = staticCompositionLocalOf<AppStrings> { BengaliStrings }
+val LocalAppLanguage = staticCompositionLocalOf { AppLanguage.BENGALI }

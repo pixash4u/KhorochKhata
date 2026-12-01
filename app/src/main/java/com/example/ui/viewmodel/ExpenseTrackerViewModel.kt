@@ -1,0 +1,2165 @@
+package com.example.ui.viewmodel
+
+import android.app.Activity
+import android.app.PendingIntent
+import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.KhorochKhataApplication
+import com.example.data.AppPreferencesRepository
+import com.example.data.AutoBackupFrequency
+import com.example.data.BackupJsonCodec
+import com.example.data.BackupPayload
+import com.example.data.BackupProfileData
+import com.example.data.CategoryCatalog
+import com.example.data.CategoryItem
+import com.example.data.CustomCategoryConfig
+import com.example.data.DriveAuthOutcome
+import com.example.data.ExpenseCategory
+import com.example.data.ExpenseDraft
+import com.example.data.ExpenseEntity
+import com.example.data.ExpenseRepository
+import com.example.data.GoogleDriveBackupManager
+import com.example.data.MonthlyBudgetEntity
+import com.example.data.ReminderRepeat
+import com.example.data.ShoppingItemEntity
+import com.example.data.TodoItemEntity
+import com.example.data.UserProfilePrefs
+import com.example.ui.theme.AppLanguage
+import com.example.util.AvatarStorageHelper
+import com.example.util.BengaliFormatters
+import com.example.util.CsvExporter
+import com.example.util.PinHasher
+import com.example.util.ReminderNotificationHelper
+import com.example.util.TaskReminderScheduler
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class CategorySummary(
+  val categoryItem: CategoryItem,
+  val total: Double,
+  val ratio: Float,
+  val count: Int,
+) {
+  val category: ExpenseCategory
+    get() = ExpenseCategory.fromKey(categoryItem.key)
+}
+
+data class PlaceSummary(
+  val placeName: String,
+  val total: Double,
+  val ratio: Float,
+  val count: Int,
+)
+
+data class ItemPurchaseSummary(
+  val itemName: String,
+  val total: Double,
+  val ratio: Float,
+  val count: Int,
+)
+
+data class ExpenseSuggestion(
+  val name: String,
+  val categoryKey: String,
+  val place: String,
+  val isNeeded: Boolean,
+) {
+  val category: ExpenseCategory
+    get() = ExpenseCategory.fromKey(categoryKey)
+}
+
+data class DailySpendingPoint(
+  val dayOfMonth: Int,
+  val dateIso: String,
+  val total: Double,
+)
+
+enum class PendingDrivePurpose {
+  SIGN_IN_BACKUP,
+  MANUAL_BACKUP,
+  RESTORE,
+  CALENDAR_SYNC,
+}
+
+data class PendingDriveAction(
+  val pendingIntent: PendingIntent,
+  val purpose: PendingDrivePurpose,
+)
+
+enum class PieChartDateRange(val key: String) {
+  THIS_MONTH("month"),
+  THIS_WEEK("week"),
+  LAST_7_DAYS("7d"),
+  LAST_30_DAYS("30d"),
+  CUSTOM("custom"),
+}
+
+data class ExpenseTrackerUiState(
+  val todayIso: String = BengaliFormatters.currentDateIso(),
+  val selectedYearMonth: String = BengaliFormatters.currentYearMonth(),
+  val homeShowAllMonth: Boolean = false,
+  val categories: List<CategoryItem> = CategoryCatalog.resolveAll(emptyList()),
+  val customCategoryConfigs: List<CustomCategoryConfig> = emptyList(),
+  val selectedCategoryFilterKey: String? = null,
+  val searchQuery: String = "",
+  val todayExpenses: List<ExpenseEntity> = emptyList(),
+  val filteredTodayExpenses: List<ExpenseEntity> = emptyList(),
+  val filteredTodayTotal: Double = 0.0,
+  val todayTotal: Double = 0.0,
+  val todayNeededTotal: Double = 0.0,
+  val todayUnneededTotal: Double = 0.0,
+  val monthlyExpenses: List<ExpenseEntity> = emptyList(),
+  val filteredMonthlyExpenses: List<ExpenseEntity> = emptyList(),
+  val filteredMonthlyTotal: Double = 0.0,
+  val monthlyTotal: Double = 0.0,
+  val monthlyNeededTotal: Double = 0.0,
+  val monthlyUnneededTotal: Double = 0.0,
+  val monthlyBudget: MonthlyBudgetEntity? = null,
+  val budgetProgressRatio: Float = 0f,
+  val isBudgetWarning80: Boolean = false,
+  val isBudgetExceeded: Boolean = false,
+  val categorySummaries: List<CategorySummary> = emptyList(),
+  val topPurchasedItems: List<ItemPurchaseSummary> = emptyList(),
+  val topPlaces: List<PlaceSummary> = emptyList(),
+  val dailySpendingPoints: List<DailySpendingPoint> = emptyList(),
+  val shoppingPending: List<ShoppingItemEntity> = emptyList(),
+  val shoppingBought: List<ShoppingItemEntity> = emptyList(),
+  val shoppingPendingEstimatedTotal: Double = 0.0,
+  val recentPlaces: List<String> = emptyList(),
+  val recentItemNames: List<String> = emptyList(),
+  val recentExpenseSuggestions: List<ExpenseSuggestion> = emptyList(),
+  val isDarkModePreference: Boolean? = null,
+  val language: AppLanguage = AppLanguage.BENGALI,
+  val isSecurityInitialized: Boolean = false,
+  val isPinLockEnabled: Boolean = false,
+  val isBiometricEnabled: Boolean = false,
+  val isAppUnlocked: Boolean = true,
+  val lastBackupDateIso: String? = null,
+  val daysSinceLastBackup: Int? = null,
+  val googleAccountEmail: String? = null,
+  val autoBackupFrequency: AutoBackupFrequency = AutoBackupFrequency.EVERY_7_DAYS,
+  val isDriveBusy: Boolean = false,
+  val totalStoredExpensesCount: Int = 0,
+  val totalStoredBudgetsCount: Int = 0,
+  val pendingRestorePayload: BackupPayload? = null,
+  val profileName: String = "",
+  val isProfileLoaded: Boolean = false,
+  val localAvatarPath: String? = null,
+  val avatarUpdatedAt: Long = 0L,
+  val googlePhotoUrl: String? = null,
+  val defaultMonthlyBudget: Double? = null,
+  val pieChartRange: PieChartDateRange = PieChartDateRange.THIS_MONTH,
+  val pieRangeStartIso: String = "",
+  val pieRangeEndIso: String = "",
+  val pieCategorySummaries: List<CategorySummary> = emptyList(),
+  val pieChartTotal: Double = 0.0,
+  val pieChartEntriesCount: Int = 0,
+  val pieChartPreviousTotal: Double? = null,
+  val todoItems: List<TodoItemEntity> = emptyList(),
+  val overdueReminders: List<TodoItemEntity> = emptyList(),
+  val todayUpcomingReminders: List<TodoItemEntity> = emptyList(),
+  val hasAskedNotificationPermission: Boolean = false,
+  val newExpenseDraft: ExpenseDraft? = null,
+  val editExpenseDrafts: Map<Long, ExpenseDraft> = emptyMap(),
+) {
+  val hasUnsavedNewExpenseDraft: Boolean
+    get() = newExpenseDraft?.hasAnyUserData() == true
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ExpenseTrackerViewModel(
+  private val repository: ExpenseRepository,
+  private val preferencesRepository: AppPreferencesRepository,
+  private val driveManager: GoogleDriveBackupManager? = null,
+  private val appContext: Context? = null,
+) : ViewModel() {
+
+  private val todayIsoFlow = MutableStateFlow(BengaliFormatters.currentDateIso())
+  private val selectedYearMonthFlow = MutableStateFlow(BengaliFormatters.currentYearMonth())
+  private val homeShowAllMonthFlow = MutableStateFlow(false)
+  private val selectedCategoryFilterFlow = MutableStateFlow<String?>(null)
+  private val searchQueryFlow = MutableStateFlow("")
+  private val pendingRestorePayloadFlow = MutableStateFlow<BackupPayload?>(null)
+  private val isUnlockedThisSessionFlow = MutableStateFlow(false)
+  private val isDriveBusyFlow = MutableStateFlow(false)
+  private val pieRangeSelectionFlow =
+    MutableStateFlow<Pair<PieChartDateRange, Pair<String, String>?>>(
+      PieChartDateRange.THIS_MONTH to null
+    )
+  private val reminderClockTickFlow = MutableStateFlow(0L)
+  private val newDraftOverrideFlow = MutableStateFlow<DraftOverrideSlot?>(null)
+  private val editDraftsOverrideFlow = MutableStateFlow<Map<Long, ExpenseDraft?>>(emptyMap())
+  private val optimisticExpenseFlow = MutableStateFlow(OptimisticExpenseState())
+  private val tempOptimisticIdCounter = AtomicLong(-1L)
+
+  @Volatile private var latestPinHash: String? = null
+  @Volatile private var latestLanguage: AppLanguage = AppLanguage.BENGALI
+  private var suppressNextBackgroundLock = false
+  private var hasAttemptedAutoBackupThisSession = false
+  private var hasRunDeferredMaintenance = false
+  private var pendingCalendarSyncItemId: Long? = null
+
+  private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+  val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
+
+  private val safeExceptionHandler =
+    KhorochKhataApplication.createCoroutineExceptionHandler {
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "Something went wrong. Please try again."
+        else "দুঃখিত! একটি সমস্যা হয়েছে। আবার চেষ্টা করুন।"
+      )
+    }
+
+  private val _toastMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+  val toastMessages: SharedFlow<String> = _toastMessages.asSharedFlow()
+
+  private val _driveResolutionRequests = MutableSharedFlow<PendingDriveAction>(extraBufferCapacity = 2)
+  val driveResolutionRequests: SharedFlow<PendingDriveAction> =
+    _driveResolutionRequests.asSharedFlow()
+
+  private val _deletedTodoUndoRequests = MutableSharedFlow<TodoItemEntity>(extraBufferCapacity = 4)
+  val deletedTodoUndoRequests: SharedFlow<TodoItemEntity> =
+    _deletedTodoUndoRequests.asSharedFlow()
+
+  private val todayExpensesFlow =
+    todayIsoFlow.flatMapLatest { dateIso -> repository.observeExpensesByDate(dateIso) }
+
+  private val monthlyExpensesFlow =
+    selectedYearMonthFlow.flatMapLatest { ym -> repository.observeExpensesByMonth(ym) }
+
+  private val monthlyBudgetFlow =
+    selectedYearMonthFlow.flatMapLatest { ym -> repository.observeBudgetForMonth(ym) }
+
+  private val baseFilterStateFlow =
+    combine(
+      todayIsoFlow,
+      selectedYearMonthFlow,
+      homeShowAllMonthFlow,
+      selectedCategoryFilterFlow,
+      searchQueryFlow,
+      preferencesRepository.isDarkMode,
+      pieRangeSelectionFlow,
+    ) { values ->
+      @Suppress("UNCHECKED_CAST")
+      val pieSelection = values[6] as Pair<PieChartDateRange, Pair<String, String>?>
+      FilterSlice(
+        todayIso = values[0] as String,
+        selectedYearMonth = values[1] as String,
+        homeShowAllMonth = values[2] as Boolean,
+        categoryFilterKey = values[3] as String?,
+        searchQuery = values[4] as String,
+        isDarkModePreference = values[5] as Boolean?,
+        pieChartRange = pieSelection.first,
+        customPieRange = pieSelection.second,
+      )
+    }
+
+  private val securityAndLangFlow =
+    combine(
+      preferencesRepository.appLanguage,
+      preferencesRepository.pinHash,
+      preferencesRepository.isBiometricEnabled,
+      isUnlockedThisSessionFlow,
+      preferencesRepository.userProfile,
+      preferencesRepository.customCategories,
+      preferencesRepository.hasAskedNotificationPermission,
+    ) { values ->
+      val lang = values[0] as AppLanguage
+      val pinHash = values[1] as String?
+      val biometricEnabled = values[2] as Boolean
+      val unlockedSession = values[3] as Boolean
+      val userProfile = values[4] as UserProfilePrefs
+      @Suppress("UNCHECKED_CAST")
+      val customCategories = values[5] as List<CustomCategoryConfig>
+      val hasAskedNotif = values[6] as Boolean
+      latestPinHash = pinHash
+      latestLanguage = lang
+      val lockEnabled = pinHash != null
+      SecuritySlice(
+        language = lang,
+        isPinLockEnabled = lockEnabled,
+        isBiometricEnabled = lockEnabled && biometricEnabled,
+        isAppUnlocked = !lockEnabled || unlockedSession,
+        userProfile = userProfile,
+        customCategories = customCategories,
+        hasAskedNotificationPermission = hasAskedNotif,
+      )
+    }
+
+  private val backupMetaFlow =
+    combine(
+      preferencesRepository.lastBackupDateIso,
+      preferencesRepository.googleAccountEmail,
+      preferencesRepository.autoBackupFrequency,
+      isDriveBusyFlow,
+      repository.observeAllExpenses(),
+      repository.observeAllBudgets(),
+      pendingRestorePayloadFlow,
+    ) { values ->
+      @Suppress("UNCHECKED_CAST") val allExpenses = values[4] as List<ExpenseEntity>
+      @Suppress("UNCHECKED_CAST") val allBudgets = values[5] as List<MonthlyBudgetEntity>
+      BackupSlice(
+        lastBackupDateIso = values[0] as String?,
+        googleAccountEmail = values[1] as String?,
+        autoBackupFrequency = values[2] as AutoBackupFrequency,
+        isDriveBusy = values[3] as Boolean,
+        allExpenses = allExpenses,
+        totalBudgetsCount = allBudgets.size,
+        pendingRestore = values[6] as BackupPayload?,
+      )
+    }
+
+  private val suggestionsFlow =
+    combine(
+      repository.observeRecentPlaces(),
+      repository.observeRecentItemNames(),
+    ) { places, items ->
+      places to items
+    }
+
+  private val todoAndOptimisticFlow =
+    combine(
+      repository.observeAllTodoItems(),
+      reminderClockTickFlow,
+      optimisticExpenseFlow,
+    ) { items, _, optimistic ->
+      TodoAndOptimisticSlice(
+        items = items,
+        optimisticExpenses = optimistic,
+      )
+    }
+
+  private val draftsSliceFlow =
+    combine(
+      preferencesRepository.expenseDraft,
+      preferencesRepository.expenseEditDrafts,
+      newDraftOverrideFlow,
+      editDraftsOverrideFlow,
+    ) { persistedNew, persistedEdits, newOverride, editOverrides ->
+      val effectiveNew =
+        when (newOverride) {
+          is DraftOverrideSlot.Value -> newOverride.draft
+          null -> persistedNew
+        }?.takeIf { it.hasAnyUserData() }
+      val effectiveEdits =
+        buildMap {
+          putAll(persistedEdits)
+          editOverrides.forEach { (id, overrideDraft) ->
+            if (overrideDraft == null) remove(id) else put(id, overrideDraft)
+          }
+        }
+      DraftSlice(
+        newExpenseDraft = effectiveNew,
+        editExpenseDrafts = effectiveEdits,
+      )
+    }
+
+  val uiState: StateFlow<ExpenseTrackerUiState> =
+    combine(
+      baseFilterStateFlow,
+      todayExpensesFlow,
+      monthlyExpensesFlow,
+      monthlyBudgetFlow,
+      repository.observeAllShoppingItems(),
+      suggestionsFlow,
+      backupMetaFlow,
+      securityAndLangFlow,
+      todoAndOptimisticFlow,
+      draftsSliceFlow,
+    ) { values ->
+      val filter = values[0] as FilterSlice
+      @Suppress("UNCHECKED_CAST") val todayList = values[1] as List<ExpenseEntity>
+      @Suppress("UNCHECKED_CAST") val monthList = values[2] as List<ExpenseEntity>
+      val budget = values[3] as MonthlyBudgetEntity?
+      @Suppress("UNCHECKED_CAST") val shoppingList = values[4] as List<ShoppingItemEntity>
+      @Suppress("UNCHECKED_CAST") val suggestions = values[5] as Pair<List<String>, List<String>>
+      val backupSlice = values[6] as BackupSlice
+      val securitySlice = values[7] as SecuritySlice
+      val todoSlice = values[8] as TodoAndOptimisticSlice
+      val draftSlice = values[9] as DraftSlice
+
+      buildUiState(
+        filter = filter,
+        todayExpenses = todayList,
+        monthlyExpenses = monthList,
+        budget = budget,
+        shoppingItems = shoppingList,
+        recentPlaces = suggestions.first,
+        recentItemNames = suggestions.second,
+        backupSlice = backupSlice,
+        securitySlice = securitySlice,
+        todoSlice = todoSlice,
+        draftSlice = draftSlice,
+      )
+    }
+      .flowOn(Dispatchers.Default)
+      .catch {
+        emit(ExpenseTrackerUiState(isSecurityInitialized = true, isProfileLoaded = true))
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = ExpenseTrackerUiState(),
+      )
+
+  fun runDeferredStartupMaintenance() {
+    if (hasRunDeferredMaintenance) return
+    hasRunDeferredMaintenance = true
+    viewModelScope.launch(Dispatchers.IO + safeExceptionHandler) {
+      runCatching { preferencesRepository.cleanupLegacyScreenTimePreferences() }
+    }
+  }
+
+  fun refreshTodayIfNeeded() {
+    val nowIso = BengaliFormatters.currentDateIso()
+    if (todayIsoFlow.value != nowIso) {
+      todayIsoFlow.value = nowIso
+    }
+  }
+
+  fun shiftSelectedMonth(deltaMonths: Int) {
+    selectedYearMonthFlow.value =
+      BengaliFormatters.shiftYearMonth(selectedYearMonthFlow.value, deltaMonths)
+  }
+
+  fun setHomeShowAllMonth(showAll: Boolean) {
+    homeShowAllMonthFlow.value = showAll
+  }
+
+  fun setCategoryFilterKey(categoryKey: String?) {
+    selectedCategoryFilterFlow.value =
+      if (selectedCategoryFilterFlow.value == categoryKey) null else categoryKey
+  }
+
+  fun setCategoryFilter(category: ExpenseCategory?) {
+    setCategoryFilterKey(category?.name)
+  }
+
+  fun setSearchQuery(query: String) {
+    searchQueryFlow.value = query
+  }
+
+  fun setPieChartDateRange(range: PieChartDateRange) {
+    pieRangeSelectionFlow.update { current -> range to current.second }
+  }
+
+  fun setPieChartCustomDateRange(startIso: String, endIso: String) {
+    val normalized =
+      if (startIso <= endIso) startIso to endIso else endIso to startIso
+    pieRangeSelectionFlow.value = PieChartDateRange.CUSTOM to normalized
+  }
+
+  fun toggleTheme(currentlyDark: Boolean) {
+    viewModelScope.launch { preferencesRepository.setDarkMode(!currentlyDark) }
+  }
+
+  fun setLanguage(language: AppLanguage) {
+    viewModelScope.launch { preferencesRepository.setAppLanguage(language) }
+  }
+
+  fun toggleLanguage() {
+    val next =
+      if (latestLanguage == AppLanguage.BENGALI) AppLanguage.ENGLISH else AppLanguage.BENGALI
+    setLanguage(next)
+  }
+
+  fun setPinLock(newPin: String) {
+    viewModelScope.launch {
+      val hash = PinHasher.hashPin(newPin)
+      preferencesRepository.setPinHash(hash)
+      isUnlockedThisSessionFlow.value = true
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "4-digit PIN lock enabled"
+        else "৪-সংখ্যার পিন লক চালু হয়েছে"
+      )
+    }
+  }
+
+  fun verifyPin(inputPin: String): Boolean {
+    val stored = latestPinHash ?: return false
+    return PinHasher.verifyPin(inputPin, stored)
+  }
+
+  fun verifyPinAndUnlock(inputPin: String): Boolean {
+    val ok = verifyPin(inputPin)
+    if (ok) {
+      isUnlockedThisSessionFlow.value = true
+    }
+    return ok
+  }
+
+  fun unlockWithBiometric() {
+    isUnlockedThisSessionFlow.value = true
+  }
+
+  fun disablePinLock() {
+    viewModelScope.launch {
+      preferencesRepository.clearPinAndBiometric()
+      isUnlockedThisSessionFlow.value = true
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "App lock disabled"
+        else "অ্যাপ লক বন্ধ করা হয়েছে"
+      )
+    }
+  }
+
+  fun setBiometricEnabled(enabled: Boolean) {
+    viewModelScope.launch {
+      preferencesRepository.setBiometricEnabled(enabled)
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) {
+          if (enabled) "Biometric unlock enabled" else "Biometric unlock disabled"
+        } else {
+          if (enabled) "বায়োমেট্রিক আনলক চালু হয়েছে" else "বায়োমেট্রিক আনলক বন্ধ হয়েছে"
+        }
+      )
+    }
+  }
+
+  fun suppressNextAutoLock() {
+    suppressNextBackgroundLock = true
+  }
+
+  fun onAppBackgrounded() {
+    if (suppressNextBackgroundLock) {
+      suppressNextBackgroundLock = false
+      return
+    }
+    if (latestPinHash != null) {
+      isUnlockedThisSessionFlow.value = false
+    }
+  }
+
+  fun lockAppNow() {
+    if (latestPinHash != null) {
+      isUnlockedThisSessionFlow.value = false
+    }
+  }
+
+  fun saveCustomCategory(
+    editingKey: String?,
+    nameBn: String,
+    nameEn: String = "",
+    iconKey: String,
+    colorHex: Long,
+    placeLabel: String = "",
+    namePlaceholder: String = "",
+  ) {
+    val cleanBn = nameBn.trim()
+    if (cleanBn.isBlank()) return
+    val cleanEn = nameEn.trim().ifBlank { cleanBn }
+    viewModelScope.launch {
+      val targetKey = editingKey?.takeIf { it.isNotBlank() } ?: CategoryCatalog.newCustomKey()
+      preferencesRepository.upsertCustomCategory(
+        CustomCategoryConfig(
+          key = targetKey,
+          nameBn = cleanBn,
+          nameEn = cleanEn,
+          iconKey = iconKey,
+          colorHex = colorHex,
+          placeLabel = placeLabel.trim(),
+          namePlaceholder = namePlaceholder.trim(),
+        )
+      )
+      val isEditing = !editingKey.isNullOrBlank()
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) {
+          if (isEditing) "Category updated: $cleanEn" else "Category added: $cleanEn"
+        } else {
+          if (isEditing) "ক্যাটাগরি আপডেট হয়েছে: $cleanBn" else "নতুন ক্যাটাগরি যোগ হয়েছে: $cleanBn"
+        }
+      )
+    }
+  }
+
+  fun deleteOrResetCategory(key: String) {
+    val isBuiltIn = ExpenseCategory.entries.any { it.name == key }
+    viewModelScope.launch {
+      if (!isBuiltIn) {
+        repository.reassignDeletedCategoryToOther(key)
+        if (selectedCategoryFilterFlow.value == key) {
+          selectedCategoryFilterFlow.value = null
+        }
+      }
+      preferencesRepository.deleteOrResetCustomCategory(key)
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) {
+          if (isBuiltIn) "Category reset to default" else "Category deleted"
+        } else {
+          if (isBuiltIn) "ক্যাটাগরি ডিফল্টে রিসেট হয়েছে" else "ক্যাটাগরি মুছে ফেলা হয়েছে"
+        }
+      )
+    }
+  }
+
+  fun saveExpense(
+    editingId: Long?,
+    amount: Double,
+    itemName: String,
+    category: ExpenseCategory,
+    place: String,
+    note: String,
+    dateIso: String,
+    isNeeded: Boolean,
+  ) {
+    saveExpense(
+      editingId = editingId,
+      amount = amount,
+      itemName = itemName,
+      categoryKey = category.name,
+      place = place,
+      note = note,
+      dateIso = dateIso,
+      isNeeded = isNeeded,
+    )
+  }
+
+  fun saveExpenseDraft(editingExpenseId: Long?, draft: ExpenseDraft) {
+    if (editingExpenseId == null) {
+      val sanitized = draft.takeIf { it.hasAnyUserData() }
+      newDraftOverrideFlow.value = DraftOverrideSlot.Value(sanitized)
+      viewModelScope.launch(NonCancellable) {
+        preferencesRepository.saveExpenseDraft(sanitized)
+      }
+    } else {
+      editDraftsOverrideFlow.value = editDraftsOverrideFlow.value + (editingExpenseId to draft)
+      viewModelScope.launch(NonCancellable) {
+        preferencesRepository.saveEditExpenseDraft(editingExpenseId, draft)
+      }
+    }
+  }
+
+  fun clearExpenseDraft(editingExpenseId: Long?) {
+    if (editingExpenseId == null) {
+      newDraftOverrideFlow.value = DraftOverrideSlot.Value(null)
+      viewModelScope.launch(NonCancellable) {
+        preferencesRepository.clearExpenseDraft()
+      }
+    } else {
+      editDraftsOverrideFlow.value = editDraftsOverrideFlow.value + (editingExpenseId to null)
+      viewModelScope.launch(NonCancellable) {
+        preferencesRepository.clearEditExpenseDraft(editingExpenseId)
+      }
+    }
+  }
+
+  fun saveExpense(
+    editingId: Long?,
+    amount: Double,
+    itemName: String,
+    categoryKey: String,
+    place: String,
+    note: String,
+    dateIso: String,
+    isNeeded: Boolean,
+  ) {
+    if (!amount.isFinite() || amount <= 0.0) return
+    if (editingId == null) {
+      newDraftOverrideFlow.value = DraftOverrideSlot.Value(null)
+    } else {
+      editDraftsOverrideFlow.value = editDraftsOverrideFlow.value + (editingId to null)
+    }
+
+    val trimmedItemName = itemName.trim()
+    val trimmedPlace = place.trim()
+    val trimmedNote = note.trim()
+    val yearMonth = BengaliFormatters.yearMonthFromDate(dateIso)
+    val nowMs = System.currentTimeMillis()
+    val tempId = if (editingId == null) tempOptimisticIdCounter.getAndDecrement() else null
+
+    val optimisticEntity =
+      ExpenseEntity(
+        id = editingId ?: tempId!!,
+        amount = amount,
+        itemName = trimmedItemName,
+        category = categoryKey,
+        place = trimmedPlace,
+        note = trimmedNote,
+        dateIso = dateIso,
+        yearMonth = yearMonth,
+        isNeeded = isNeeded,
+        createdAt = nowMs,
+      )
+
+    // Optimistically reflect change in UI immediately before Room completes IO
+    optimisticExpenseFlow.update { current ->
+      if (editingId == null) {
+        current.copy(pendingAdds = listOf(optimisticEntity) + current.pendingAdds)
+      } else {
+        current.copy(upserts = current.upserts + (editingId to optimisticEntity))
+      }
+    }
+    if (editingId == null && yearMonth != selectedYearMonthFlow.value) {
+      selectedYearMonthFlow.value = yearMonth
+    }
+
+    viewModelScope.launch(safeExceptionHandler) {
+      val dbEntity = optimisticEntity.copy(id = editingId ?: 0L)
+      val saveResult =
+        withContext(Dispatchers.IO) {
+          runCatching {
+            repository.saveExpense(dbEntity)
+            if (editingId == null) {
+              preferencesRepository.clearExpenseDraft()
+            } else {
+              preferencesRepository.clearEditExpenseDraft(editingId)
+            }
+          }
+        }
+      optimisticExpenseFlow.update { current ->
+        if (tempId != null) {
+          current.copy(pendingAdds = current.pendingAdds.filterNot { it.id == tempId })
+        } else if (editingId != null) {
+          current.copy(upserts = current.upserts - editingId)
+        } else {
+          current
+        }
+      }
+      if (saveResult.isSuccess) {
+        val formattedAmt = BengaliFormatters.formatTaka(amount, language = latestLanguage)
+        _snackbarMessages.tryEmit(
+          if (latestLanguage == AppLanguage.ENGLISH) {
+            if (editingId == null) "Expense saved ($formattedAmt)" else "Expense updated"
+          } else {
+            if (editingId == null) "নতুন খরচ সংরক্ষিত হয়েছে ($formattedAmt)"
+            else "খরচ আপডেট করা হয়েছে"
+          }
+        )
+      } else {
+        _snackbarMessages.tryEmit(
+          if (latestLanguage == AppLanguage.ENGLISH) "Something went wrong. Please try again."
+          else "দুঃখিত! একটি সমস্যা হয়েছে। আবার চেষ্টা করুন।"
+        )
+      }
+    }
+  }
+
+  fun deleteExpense(expense: ExpenseEntity) {
+    editDraftsOverrideFlow.value = editDraftsOverrideFlow.value + (expense.id to null)
+    if (expense.id < 0L) {
+      optimisticExpenseFlow.update { current ->
+        current.copy(pendingAdds = current.pendingAdds.filterNot { it.id == expense.id })
+      }
+      return
+    }
+    optimisticExpenseFlow.update { current ->
+      current.copy(deletedIds = current.deletedIds + expense.id)
+    }
+    viewModelScope.launch(safeExceptionHandler) {
+      val deleteResult =
+        withContext(Dispatchers.IO) {
+          runCatching {
+            repository.deleteExpense(expense)
+            preferencesRepository.clearEditExpenseDraft(expense.id)
+          }
+        }
+      optimisticExpenseFlow.update { current ->
+        current.copy(deletedIds = current.deletedIds - expense.id)
+      }
+      if (deleteResult.isSuccess) {
+        _snackbarMessages.tryEmit(
+          if (latestLanguage == AppLanguage.ENGLISH) "Expense deleted"
+          else "খরচের এন্ট্রি মুছে ফেলা হয়েছে"
+        )
+      } else {
+        _snackbarMessages.tryEmit(
+          if (latestLanguage == AppLanguage.ENGLISH) "Something went wrong. Please try again."
+          else "দুঃখিত! একটি সমস্যা হয়েছে। আবার চেষ্টা করুন।"
+        )
+      }
+    }
+  }
+
+  fun saveShoppingItem(
+    editingId: Long?,
+    name: String,
+    estimatedPrice: Double,
+    category: ExpenseCategory,
+    place: String,
+    existingIsBought: Boolean = false,
+    existingLinkedExpenseId: Long? = null,
+  ) {
+    saveShoppingItem(
+      editingId = editingId,
+      name = name,
+      estimatedPrice = estimatedPrice,
+      categoryKey = category.name,
+      place = place,
+      existingIsBought = existingIsBought,
+      existingLinkedExpenseId = existingLinkedExpenseId,
+    )
+  }
+
+  fun saveShoppingItem(
+    editingId: Long?,
+    name: String,
+    estimatedPrice: Double,
+    categoryKey: String,
+    place: String,
+    existingIsBought: Boolean = false,
+    existingLinkedExpenseId: Long? = null,
+  ) {
+    viewModelScope.launch {
+      val item =
+        ShoppingItemEntity(
+          id = editingId ?: 0L,
+          name = name.trim(),
+          estimatedPrice = estimatedPrice,
+          category = categoryKey,
+          place = place.trim(),
+          isBought = existingIsBought,
+          linkedExpenseId = existingLinkedExpenseId,
+          createdAt = System.currentTimeMillis(),
+        )
+      repository.saveShoppingItem(item)
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) {
+          if (editingId == null) "Added to shopping list: ${name.trim()}"
+          else "Shopping item updated"
+        } else {
+          if (editingId == null) "কেনার তালিকায় যোগ হয়েছে: ${name.trim()}"
+          else "তালিকার আইটেম আপডেট হয়েছে"
+        }
+      )
+    }
+  }
+
+  fun toggleShoppingItemBought(item: ShoppingItemEntity) {
+    viewModelScope.launch {
+      val today = BengaliFormatters.currentDateIso()
+      todayIsoFlow.value = today
+      val becameBought = repository.toggleShoppingItemBought(item, today)
+      val amt = BengaliFormatters.formatTaka(item.estimatedPrice, language = latestLanguage)
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) {
+          if (becameBought) "Bought! Added to expenses: ${item.name} ($amt)"
+          else "Moved back to shopping list: ${item.name}"
+        } else {
+          if (becameBought) "কেনা হয়েছে! খরচে যোগ হয়েছে: ${item.name} ($amt)"
+          else "কেনার তালিকায় ফিরিয়ে আনা হয়েছে: ${item.name}"
+        }
+      )
+    }
+  }
+
+  fun deleteShoppingItem(item: ShoppingItemEntity) {
+    viewModelScope.launch {
+      repository.deleteShoppingItem(item)
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "Removed from shopping list"
+        else "তালিকা থেকে মুছে ফেলা হয়েছে"
+      )
+    }
+  }
+
+  fun clearBoughtShoppingItems() {
+    viewModelScope.launch {
+      repository.deleteBoughtShoppingItems()
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "Cleared bought items"
+        else "কেনা আইটেমগুলো মুছে ফেলা হয়েছে"
+      )
+    }
+  }
+
+  fun setMonthlyBudget(limitAmount: Double) {
+    viewModelScope.launch {
+      val ym = selectedYearMonthFlow.value
+      repository.setMonthlyBudget(ym, limitAmount)
+      if (ym == BengaliFormatters.currentYearMonth() ||
+        preferencesRepository.userProfile.first().defaultMonthlyBudget == null
+      ) {
+        preferencesRepository.setDefaultMonthlyBudget(limitAmount)
+      }
+      val monthTitle = BengaliFormatters.formatBengaliMonthYear(ym, latestLanguage)
+      val formatted = BengaliFormatters.formatTaka(limitAmount, language = latestLanguage)
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "Budget set for $monthTitle: $formatted"
+        else "$monthTitle-এর বাজেট সেট হয়েছে: $formatted"
+      )
+    }
+  }
+
+  fun saveProfileName(name: String, showConfirmation: Boolean = true) {
+    val trimmed = name.trim()
+    if (trimmed.isBlank()) return
+    viewModelScope.launch {
+      preferencesRepository.setProfileName(trimmed)
+      if (showConfirmation) {
+        _snackbarMessages.tryEmit(
+          if (latestLanguage == AppLanguage.ENGLISH) "Profile saved"
+          else "প্রোফাইল তথ্য সংরক্ষিত হয়েছে"
+        )
+      }
+    }
+  }
+
+  fun saveDefaultMonthlyBudget(limitAmount: Double?) {
+    viewModelScope.launch {
+      val validAmount = limitAmount?.takeIf { it > 0.0 }
+      preferencesRepository.setDefaultMonthlyBudget(validAmount)
+      if (validAmount != null) {
+        val currentYm = BengaliFormatters.currentYearMonth()
+        repository.setMonthlyBudget(currentYm, validAmount)
+        if (selectedYearMonthFlow.value != currentYm) {
+          repository.setMonthlyBudget(selectedYearMonthFlow.value, validAmount)
+        }
+      }
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) {
+          if (validAmount != null) "Default monthly budget updated"
+          else "Default monthly budget cleared"
+        } else {
+          if (validAmount != null) "ডিফল্ট মাসিক বাজেট আপডেট হয়েছে"
+          else "ডিফল্ট মাসিক বাজেট মুছে ফেলা হয়েছে"
+        }
+      )
+    }
+  }
+
+  fun savePickedAvatar(context: Context, uri: Uri) {
+    viewModelScope.launch {
+      val savedPath =
+        withContext(Dispatchers.IO) { AvatarStorageHelper.savePickedAvatar(context, uri) }
+      if (savedPath != null) {
+        preferencesRepository.setLocalAvatarPath(savedPath)
+        _snackbarMessages.tryEmit(
+          if (latestLanguage == AppLanguage.ENGLISH) "Profile photo updated"
+          else "প্রোফাইল ছবি আপডেট হয়েছে"
+        )
+      } else {
+        _snackbarMessages.tryEmit(
+          if (latestLanguage == AppLanguage.ENGLISH) "Could not load selected photo"
+          else "নির্বাচিত ছবিটি সংরক্ষণ করা যায়নি"
+        )
+      }
+    }
+  }
+
+  fun removeCustomAvatar(context: Context) {
+    viewModelScope.launch {
+      val currentPath = preferencesRepository.userProfile.first().localAvatarPath
+      withContext(Dispatchers.IO) {
+        AvatarStorageHelper.deleteLocalAvatar(context, currentPath)
+      }
+      preferencesRepository.setLocalAvatarPath(null)
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "Custom profile photo removed"
+        else "কাস্টম প্রোফাইল ছবি সরানো হয়েছে"
+      )
+    }
+  }
+
+  fun exportCsvToUri(contentResolver: ContentResolver, uri: Uri) {
+    viewModelScope.launch {
+      val today = BengaliFormatters.currentDateIso()
+      val result =
+        withContext(Dispatchers.IO) {
+          runCatching {
+            val expenses = repository.getAllExpensesSnapshot()
+            val customCats = preferencesRepository.customCategories.first()
+            val csv = CsvExporter.exportExpensesToCsv(expenses, latestLanguage, customCats)
+            contentResolver.openOutputStream(uri)?.use { out ->
+              out.write(csv.toByteArray(Charsets.UTF_8))
+              out.flush()
+            } ?: error("Write error")
+          }
+        }
+      val fileName = BengaliFormatters.csvFileName(today)
+      if (result.isSuccess) {
+        _snackbarMessages.tryEmit(
+          if (latestLanguage == AppLanguage.ENGLISH) "CSV exported ($fileName)"
+          else "CSV সফলভাবে এক্সপোর্ট হয়েছে ($fileName)"
+        )
+      } else {
+        _snackbarMessages.tryEmit(
+          if (latestLanguage == AppLanguage.ENGLISH) "Could not export CSV. Please try again."
+          else "CSV এক্সপোর্ট করা যায়নি। আবার চেষ্টা করুন।"
+        )
+      }
+    }
+  }
+
+  fun deleteAllData(activityContext: Context? = null) {
+    newDraftOverrideFlow.value = DraftOverrideSlot.Value(null)
+    editDraftsOverrideFlow.value = emptyMap()
+    viewModelScope.launch(safeExceptionHandler) {
+      if (activityContext != null) {
+        runCatching { driveManager?.signOutGoogle(activityContext) }
+      }
+      val ctx = activityContext ?: appContext
+      val currentAvatarPath = preferencesRepository.userProfile.first().localAvatarPath
+      val existingTasks = repository.getAllTodoItemsSnapshot()
+      withContext(Dispatchers.IO) {
+        ctx?.let { context ->
+          AvatarStorageHelper.deleteLocalAvatar(context, currentAvatarPath)
+          existingTasks.forEach { TaskReminderScheduler.cancelTaskReminder(context, it.id) }
+        }
+      }
+      repository.clearAllUserData()
+      preferencesRepository.clearAllDataPreferences()
+      optimisticExpenseFlow.value = OptimisticExpenseState()
+      newDraftOverrideFlow.value = null
+      editDraftsOverrideFlow.value = emptyMap()
+      searchQueryFlow.value = ""
+      selectedCategoryFilterFlow.value = null
+      homeShowAllMonthFlow.value = false
+      isUnlockedThisSessionFlow.value = true
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "All data deleted permanently"
+        else "সব ডেটা স্থায়ীভাবে মুছে ফেলা হয়েছে"
+      )
+    }
+  }
+
+  private suspend fun currentDraftsForBackup(): Pair<ExpenseDraft?, Map<Long, ExpenseDraft>> {
+    val persistedNew = preferencesRepository.expenseDraft.first()
+    val persistedEdits = preferencesRepository.expenseEditDrafts.first()
+    val newDraft =
+      when (val slot = newDraftOverrideFlow.value) {
+        is DraftOverrideSlot.Value -> slot.draft
+        null -> persistedNew
+      }?.takeIf { it.hasAnyUserData() }
+    val editDrafts =
+      buildMap {
+        putAll(persistedEdits)
+        editDraftsOverrideFlow.value.forEach { (id, overrideDraft) ->
+          if (overrideDraft == null) remove(id) else put(id, overrideDraft)
+        }
+      }
+    return newDraft to editDrafts
+  }
+
+  private suspend fun buildCurrentBackupProfileData(): BackupProfileData {
+    val profile = preferencesRepository.userProfile.first()
+    val email = preferencesRepository.googleAccountEmail.first()
+    val localPhotoBase64 =
+      withContext(Dispatchers.IO) {
+        AvatarStorageHelper.encodeAvatarToBase64(profile.localAvatarPath)
+      }
+    return BackupProfileData(
+      name = profile.name,
+      defaultMonthlyBudget = profile.defaultMonthlyBudget,
+      googleAccountEmail = email,
+      googlePhotoUrl = profile.googlePhotoUrl,
+      localPhotoBase64 = localPhotoBase64,
+    )
+  }
+
+  fun setAutoBackupFrequency(frequency: AutoBackupFrequency) {
+    viewModelScope.launch {
+      preferencesRepository.setAutoBackupFrequency(frequency)
+    }
+  }
+
+  fun triggerAutoBackupIfDueOnLaunch() {
+    if (hasAttemptedAutoBackupThisSession) return
+    hasAttemptedAutoBackupThisSession = true
+    val manager = driveManager ?: return
+
+    viewModelScope.launch(safeExceptionHandler) {
+      val email = preferencesRepository.googleAccountEmail.first() ?: return@launch
+      if (email.isBlank()) return@launch
+      val frequency = preferencesRepository.autoBackupFrequency.first()
+      val intervalDays = frequency.intervalDays ?: return@launch
+
+      val today = BengaliFormatters.currentDateIso()
+      val lastBackup = preferencesRepository.lastBackupDateIso.first()
+      val isDue =
+        lastBackup == null || BengaliFormatters.daysBetweenDates(lastBackup, today) >= intervalDays
+      if (!isDue) return@launch
+
+      val result =
+        runCatching {
+          val token = manager.tryGetSilentAccessToken().getOrThrow()
+          val profileData = buildCurrentBackupProfileData()
+          val customCats = preferencesRepository.customCategories.first()
+          val (newDraft, editDrafts) = currentDraftsForBackup()
+          val json =
+            withContext(Dispatchers.IO) {
+              repository.exportBackupJson(
+                today,
+                profileData,
+                customCats,
+                newDraft,
+                editDrafts,
+              )
+            }
+          manager.uploadBackupToAppDataFolder(token, json).getOrThrow()
+        }
+
+      if (result.isSuccess) {
+        preferencesRepository.setLastBackupDateIso(today)
+      } else {
+        _toastMessages.tryEmit(
+          if (latestLanguage == AppLanguage.ENGLISH) "Auto backup failed"
+          else "অটো ব্যাকআপ ব্যর্থ হয়েছে"
+        )
+      }
+    }
+  }
+
+  fun signInWithGoogle(activityContext: Context) {
+    val manager = driveManager ?: return
+    viewModelScope.launch {
+      isDriveBusyFlow.value = true
+      suppressNextAutoLock()
+      val signInResult = manager.signInWithGoogle(activityContext)
+      signInResult
+        .onSuccess { accountInfo ->
+          preferencesRepository.setGoogleAccount(accountInfo.email, accountInfo.photoUrl)
+          val existingName = preferencesRepository.userProfile.first().name
+          if (existingName.isBlank() && !accountInfo.displayName.isNullOrBlank()) {
+            preferencesRepository.setProfileName(accountInfo.displayName)
+          }
+          suppressNextAutoLock()
+          val authResult = manager.authorizeDriveAppData(activityContext)
+          authResult
+            .onSuccess { outcome ->
+              when (outcome) {
+                is DriveAuthOutcome.Ready -> {
+                  suppressNextBackgroundLock = false
+                  isDriveBusyFlow.value = false
+                  syncAllActiveRemindersWithCalendarToken(outcome.accessToken)
+                  _snackbarMessages.tryEmit(
+                    if (latestLanguage == AppLanguage.ENGLISH) "Signed in: ${accountInfo.email}"
+                    else "Google যুক্ত হয়েছে: ${accountInfo.email}"
+                  )
+                }
+                is DriveAuthOutcome.NeedsResolution -> {
+                  isDriveBusyFlow.value = false
+                  _driveResolutionRequests.tryEmit(
+                    PendingDriveAction(outcome.pendingIntent, PendingDrivePurpose.SIGN_IN_BACKUP)
+                  )
+                }
+              }
+            }
+            .onFailure { err ->
+              suppressNextBackgroundLock = false
+              isDriveBusyFlow.value = false
+              _snackbarMessages.tryEmit(
+                GoogleDriveBackupManager.formatDriveErrorMessage(err, latestLanguage)
+              )
+            }
+        }
+        .onFailure { err ->
+          suppressNextBackgroundLock = false
+          isDriveBusyFlow.value = false
+          _snackbarMessages.tryEmit(
+            GoogleDriveBackupManager.formatSignInErrorMessage(err, latestLanguage)
+          )
+        }
+    }
+  }
+
+  fun signOutGoogle(activityContext: Context) {
+    viewModelScope.launch {
+      driveManager?.signOutGoogle(activityContext)
+      preferencesRepository.clearGoogleAccount()
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "Signed out of Google Drive"
+        else "Google অ্যাকাউন্ট থেকে সাইন-আউট হয়েছে"
+      )
+    }
+  }
+
+  fun backupNowToGoogleDrive(activityContext: Context? = null) {
+    val manager = driveManager ?: return
+    viewModelScope.launch {
+      isDriveBusyFlow.value = true
+      suppressNextAutoLock()
+      val authResult =
+        if (activityContext != null) manager.authorizeDriveAppData(activityContext)
+        else manager.authorizeDriveAppData()
+      authResult
+        .onSuccess { outcome ->
+          when (outcome) {
+            is DriveAuthOutcome.Ready -> {
+              suppressNextBackgroundLock = false
+              performDriveUploadWithToken(outcome.accessToken)
+            }
+            is DriveAuthOutcome.NeedsResolution -> {
+              isDriveBusyFlow.value = false
+              _driveResolutionRequests.tryEmit(
+                PendingDriveAction(outcome.pendingIntent, PendingDrivePurpose.MANUAL_BACKUP)
+              )
+            }
+          }
+        }
+        .onFailure { err ->
+          suppressNextBackgroundLock = false
+          isDriveBusyFlow.value = false
+          _snackbarMessages.tryEmit(
+            GoogleDriveBackupManager.formatDriveErrorMessage(err, latestLanguage)
+          )
+        }
+    }
+  }
+
+  fun restoreFromGoogleDrive(activityContext: Context? = null) {
+    val manager = driveManager ?: return
+    viewModelScope.launch {
+      isDriveBusyFlow.value = true
+      suppressNextAutoLock()
+      val authResult =
+        if (activityContext != null) manager.authorizeDriveAppData(activityContext)
+        else manager.authorizeDriveAppData()
+      authResult
+        .onSuccess { outcome ->
+          when (outcome) {
+            is DriveAuthOutcome.Ready -> {
+              suppressNextBackgroundLock = false
+              performDriveDownloadWithToken(outcome.accessToken)
+            }
+            is DriveAuthOutcome.NeedsResolution -> {
+              isDriveBusyFlow.value = false
+              _driveResolutionRequests.tryEmit(
+                PendingDriveAction(outcome.pendingIntent, PendingDrivePurpose.RESTORE)
+              )
+            }
+          }
+        }
+        .onFailure { err ->
+          suppressNextBackgroundLock = false
+          isDriveBusyFlow.value = false
+          _snackbarMessages.tryEmit(
+            GoogleDriveBackupManager.formatDriveErrorMessage(err, latestLanguage)
+          )
+        }
+    }
+  }
+
+  fun onDriveAuthResolutionResult(
+    resultCode: Int,
+    data: Intent?,
+    purpose: PendingDrivePurpose,
+    activityContext: Context? = null,
+  ) {
+    val manager = driveManager ?: return
+    if (resultCode != Activity.RESULT_OK) {
+      isDriveBusyFlow.value = false
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "Google Drive permission was not granted."
+        else "Google Drive অনুমতি দেওয়া হয়নি।"
+      )
+      return
+    }
+    viewModelScope.launch {
+      val tokenResult =
+        if (activityContext != null) manager.extractAccessTokenFromActivityResult(data, activityContext)
+        else manager.extractAccessTokenFromActivityResult(data)
+      tokenResult
+        .onSuccess { token ->
+          when (purpose) {
+            PendingDrivePurpose.SIGN_IN_BACKUP -> {
+              syncAllActiveRemindersWithCalendarToken(token)
+              _snackbarMessages.tryEmit(
+                if (latestLanguage == AppLanguage.ENGLISH) "Google connected"
+                else "Google সফলভাবে যুক্ত হয়েছে"
+              )
+            }
+            PendingDrivePurpose.MANUAL_BACKUP -> performDriveUploadWithToken(token)
+            PendingDrivePurpose.RESTORE -> performDriveDownloadWithToken(token)
+            PendingDrivePurpose.CALENDAR_SYNC -> {
+              val targetId = pendingCalendarSyncItemId
+              pendingCalendarSyncItemId = null
+              if (targetId != null) {
+                repository.getTodoItemById(targetId)?.let { item ->
+                  syncSingleItemWithToken(token, item)
+                }
+              } else {
+                syncAllActiveRemindersWithCalendarToken(token)
+              }
+            }
+          }
+        }
+        .onFailure { err ->
+          isDriveBusyFlow.value = false
+          _snackbarMessages.tryEmit(
+            GoogleDriveBackupManager.formatDriveErrorMessage(err, latestLanguage)
+          )
+        }
+    }
+  }
+
+  private suspend fun performDriveUploadWithToken(token: String) {
+    val manager = driveManager ?: return
+    isDriveBusyFlow.value = true
+    val today = BengaliFormatters.currentDateIso()
+    todayIsoFlow.value = today
+    val result =
+      runCatching {
+        val profileData = buildCurrentBackupProfileData()
+        val customCats = preferencesRepository.customCategories.first()
+        val (newDraft, editDrafts) = currentDraftsForBackup()
+        val json =
+          withContext(Dispatchers.IO) {
+            repository.exportBackupJson(
+              today,
+              profileData,
+              customCats,
+              newDraft,
+              editDrafts,
+            )
+          }
+        manager.uploadBackupToAppDataFolder(token, json).getOrThrow()
+      }
+    isDriveBusyFlow.value = false
+    if (result.isSuccess) {
+      preferencesRepository.setLastBackupDateIso(today)
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "Backup uploaded to Google Drive"
+        else "Google Drive-এ ব্যাকআপ সফল হয়েছে"
+      )
+    } else {
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "Google Drive backup failed. Try again."
+        else "Google Drive ব্যাকআপ ব্যর্থ হয়েছে। আবার চেষ্টা করুন।"
+      )
+    }
+  }
+
+  private suspend fun performDriveDownloadWithToken(token: String) {
+    val manager = driveManager ?: return
+    isDriveBusyFlow.value = true
+    val downloadResult = manager.downloadBackupFromAppDataFolder(token)
+    isDriveBusyFlow.value = false
+    downloadResult
+      .onSuccess { rawJson ->
+        val decoded = BackupJsonCodec.decode(rawJson)
+        decoded
+          .onSuccess { payload -> pendingRestorePayloadFlow.value = payload }
+          .onFailure {
+            _snackbarMessages.tryEmit(
+              if (latestLanguage == AppLanguage.ENGLISH) "Drive backup file is corrupted."
+              else "Google Drive ব্যাকআপ ফাইলটি পড়া যায়নি।"
+            )
+          }
+      }
+      .onFailure { err ->
+        val msg =
+          if (err is NoSuchElementException) {
+            if (latestLanguage == AppLanguage.ENGLISH) "No backup found in your Google Drive yet."
+            else "আপনার Google Drive-এ এখনও কোনো ব্যাকআপ পাওয়া যায়নি।"
+          } else {
+            if (latestLanguage == AppLanguage.ENGLISH) "Failed to download backup from Google Drive."
+            else "Google Drive থেকে ব্যাকআপ ডাউনলোড করা যায়নি।"
+          }
+        _snackbarMessages.tryEmit(msg)
+      }
+  }
+
+  fun exportBackupToUri(contentResolver: ContentResolver, uri: Uri) {
+    viewModelScope.launch {
+      val today = BengaliFormatters.currentDateIso()
+      todayIsoFlow.value = today
+      val result =
+        withContext(Dispatchers.IO) {
+          runCatching {
+            val profileData = buildCurrentBackupProfileData()
+            val customCats = preferencesRepository.customCategories.first()
+            val (newDraft, editDrafts) = currentDraftsForBackup()
+            val json =
+              repository.exportBackupJson(
+                today,
+                profileData,
+                customCats,
+                newDraft,
+                editDrafts,
+              )
+            contentResolver.openOutputStream(uri)?.use { out ->
+              out.write(json.toByteArray(Charsets.UTF_8))
+              out.flush()
+            } ?: error("Write error")
+          }
+        }
+      val fileName = BengaliFormatters.backupFileName(today)
+      if (result.isSuccess) {
+        preferencesRepository.setLastBackupDateIso(today)
+        _snackbarMessages.tryEmit(
+          if (latestLanguage == AppLanguage.ENGLISH) "Backup saved ($fileName)"
+          else "ব্যাকআপ সফলভাবে সংরক্ষিত হয়েছে ($fileName)"
+        )
+      } else {
+        _snackbarMessages.tryEmit(
+          if (latestLanguage == AppLanguage.ENGLISH) "Could not save backup. Please try again."
+          else "ব্যাকআপ সংরক্ষণ করা যায়নি। আবার চেষ্টা করুন।"
+        )
+      }
+    }
+  }
+
+  fun prepareRestoreFromUri(contentResolver: ContentResolver, uri: Uri) {
+    viewModelScope.launch {
+      val decoded =
+        withContext(Dispatchers.IO) {
+          runCatching {
+            val raw =
+              contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                it.readText()
+              } ?: throw IllegalStateException("Read error")
+            BackupJsonCodec.decode(raw).getOrThrow()
+          }
+        }
+      decoded
+        .onSuccess { payload -> pendingRestorePayloadFlow.value = payload }
+        .onFailure {
+          _snackbarMessages.tryEmit(
+            if (latestLanguage == AppLanguage.ENGLISH) "Invalid backup JSON file selected."
+            else "দুঃখিত! সঠিক হিসাব ব্যাকআপ JSON ফাইল নির্বাচন করুন।"
+          )
+        }
+    }
+  }
+
+  fun confirmRestore() {
+    val payload = pendingRestorePayloadFlow.value ?: return
+    viewModelScope.launch(safeExceptionHandler) {
+      repository.replaceAllDataFromBackup(payload)
+      preferencesRepository.replaceCustomCategories(payload.customCategories)
+      preferencesRepository.replaceDraftsFromBackup(
+        payload.expenseDraft,
+        payload.expenseEditDrafts,
+      )
+      newDraftOverrideFlow.value = DraftOverrideSlot.Value(payload.expenseDraft?.takeIf { it.hasAnyUserData() })
+      editDraftsOverrideFlow.value = payload.expenseEditDrafts
+      payload.profile?.let { profileData ->
+        val restoredAvatarPath =
+          appContext?.let { ctx ->
+            withContext(Dispatchers.IO) {
+              AvatarStorageHelper.restoreAvatarFromBase64(ctx, profileData.localPhotoBase64)
+            }
+          }
+        preferencesRepository.restoreProfileFromBackup(profileData, restoredAvatarPath)
+      }
+      appContext?.let { ctx ->
+        TaskReminderScheduler.rescheduleAllTaskReminders(ctx, payload.todoItems)
+      }
+      pendingRestorePayloadFlow.value = null
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "All data restored successfully!"
+        else "সব ডেটা সফলভাবে রিস্টোর হয়েছে!"
+      )
+    }
+  }
+
+  fun cancelRestore() {
+    pendingRestorePayloadFlow.value = null
+  }
+
+  private fun matchesSearchQuery(
+    expense: ExpenseEntity,
+    rawQuery: String,
+    customCategories: List<CustomCategoryConfig>,
+  ): Boolean {
+    if (rawQuery.isBlank()) return true
+    val q = rawQuery.trim().lowercase()
+    val asciiQ = BengaliFormatters.toAsciiDigits(q)
+    val amountStr =
+      if (expense.amount % 1.0 == 0.0) expense.amount.toLong().toString()
+      else expense.amount.toString()
+    val resolvedCat = CategoryCatalog.resolve(expense.category, customCategories)
+    return expense.itemName.lowercase().contains(q) ||
+      expense.place.lowercase().contains(q) ||
+      expense.note.lowercase().contains(q) ||
+      resolvedCat.bengaliName.lowercase().contains(q) ||
+      resolvedCat.englishName.lowercase().contains(q) ||
+      amountStr.contains(asciiQ) ||
+      BengaliFormatters.formatTaka(expense.amount, includeSymbol = false, language = AppLanguage.BENGALI)
+        .lowercase()
+        .contains(q)
+  }
+
+  private fun safeRatio(part: Double, total: Double): Float {
+    if (!part.isFinite() || !total.isFinite() || total <= 0.0) return 0f
+    val raw = (part / total).toFloat()
+    return if (raw.isFinite() && raw >= 0f) raw else 0f
+  }
+
+  private fun applyOptimisticExpenses(
+    baseList: List<ExpenseEntity>,
+    optimistic: OptimisticExpenseState,
+    matcher: (ExpenseEntity) -> Boolean,
+  ): List<ExpenseEntity> {
+    if (
+      optimistic.deletedIds.isEmpty() &&
+        optimistic.upserts.isEmpty() &&
+        optimistic.pendingAdds.isEmpty()
+    ) {
+      return baseList
+    }
+    val updated =
+      baseList.mapNotNull { exp ->
+        if (exp.id in optimistic.deletedIds) null
+        else optimistic.upserts[exp.id]?.takeIf(matcher) ?: exp
+      }
+    val extraAdds =
+      optimistic.pendingAdds.filter { pending ->
+        matcher(pending) &&
+          updated.none { existing ->
+            existing.createdAt == pending.createdAt &&
+              existing.amount == pending.amount &&
+              existing.itemName == pending.itemName &&
+              existing.dateIso == pending.dateIso
+          }
+      }
+    return if (extraAdds.isEmpty()) updated else extraAdds + updated
+  }
+
+  private fun buildUiState(
+    filter: FilterSlice,
+    todayExpenses: List<ExpenseEntity>,
+    monthlyExpenses: List<ExpenseEntity>,
+    budget: MonthlyBudgetEntity?,
+    shoppingItems: List<ShoppingItemEntity>,
+    recentPlaces: List<String>,
+    recentItemNames: List<String>,
+    backupSlice: BackupSlice,
+    securitySlice: SecuritySlice,
+    todoSlice: TodoAndOptimisticSlice,
+    draftSlice: DraftSlice,
+  ): ExpenseTrackerUiState {
+    val customCats = securitySlice.customCategories
+    val resolvedCategories = CategoryCatalog.resolveAll(customCats)
+    val optimistic = todoSlice.optimisticExpenses
+    val effectiveTodayExpenses =
+      applyOptimisticExpenses(todayExpenses, optimistic) { it.dateIso == filter.todayIso }
+    val effectiveMonthlyExpenses =
+      applyOptimisticExpenses(monthlyExpenses, optimistic) { it.yearMonth == filter.selectedYearMonth }
+    val effectiveAllExpenses =
+      applyOptimisticExpenses(backupSlice.allExpenses, optimistic) { true }
+
+    val todayTotal = effectiveTodayExpenses.sumOf { it.amount }
+    val todayNeeded = effectiveTodayExpenses.filter { it.isNeeded }.sumOf { it.amount }
+    val todayUnneeded = effectiveTodayExpenses.filter { !it.isNeeded }.sumOf { it.amount }
+
+    val filteredToday =
+      if (filter.searchQuery.isBlank()) {
+        effectiveTodayExpenses
+      } else {
+        effectiveTodayExpenses.filter { matchesSearchQuery(it, filter.searchQuery, customCats) }
+      }
+    val filteredTodayTotal = filteredToday.sumOf { it.amount }
+
+    val filteredMonthly =
+      effectiveMonthlyExpenses.filter { exp ->
+        val matchesCategory =
+          filter.categoryFilterKey == null ||
+            CategoryCatalog.resolve(exp.category, customCats).key == filter.categoryFilterKey
+        val matchesSearch = matchesSearchQuery(exp, filter.searchQuery, customCats)
+        matchesCategory && matchesSearch
+      }
+    val filteredMonthlyTotal = filteredMonthly.sumOf { it.amount }
+
+    val monthlyTotal = effectiveMonthlyExpenses.sumOf { it.amount }
+    val monthlyNeeded = effectiveMonthlyExpenses.filter { it.isNeeded }.sumOf { it.amount }
+    val monthlyUnneeded = effectiveMonthlyExpenses.filter { !it.isNeeded }.sumOf { it.amount }
+
+    val effectiveBudget =
+      budget
+        ?: securitySlice.userProfile.defaultMonthlyBudget
+          ?.takeIf { it > 0.0 }
+          ?.let { defLimit ->
+            MonthlyBudgetEntity(
+              yearMonth = filter.selectedYearMonth,
+              limitAmount = defLimit,
+              updatedAt = 0L,
+            )
+          }
+
+    val budgetRatio =
+      if (effectiveBudget != null && effectiveBudget.limitAmount > 0.0) {
+        safeRatio(monthlyTotal, effectiveBudget.limitAmount)
+      } else {
+        0f
+      }
+    val isWarning80 =
+      effectiveBudget != null && effectiveBudget.limitAmount > 0.0 && budgetRatio >= 0.80f
+    val isExceeded =
+      effectiveBudget != null && effectiveBudget.limitAmount > 0.0 && budgetRatio >= 1.0f
+
+    val categorySummaries =
+      if (monthlyTotal > 0.0) {
+        effectiveMonthlyExpenses
+          .groupBy { CategoryCatalog.resolve(it.category, customCats) }
+          .map { (catItem, list) ->
+            val sum = list.sumOf { it.amount }
+            CategorySummary(
+              categoryItem = catItem,
+              total = sum,
+              ratio = safeRatio(sum, monthlyTotal),
+              count = list.size,
+            )
+          }
+          .sortedByDescending { it.total }
+      } else {
+        emptyList()
+      }
+
+    val (pieStartIso, pieEndIso) =
+      when (filter.pieChartRange) {
+        PieChartDateRange.THIS_MONTH ->
+          BengaliFormatters.startOfMonthIso(filter.selectedYearMonth) to
+            BengaliFormatters.endOfMonthIso(filter.selectedYearMonth)
+        PieChartDateRange.THIS_WEEK ->
+          BengaliFormatters.startOfWeekIso(filter.todayIso) to filter.todayIso
+        PieChartDateRange.LAST_7_DAYS ->
+          BengaliFormatters.shiftDaysIso(filter.todayIso, -6) to filter.todayIso
+        PieChartDateRange.LAST_30_DAYS ->
+          BengaliFormatters.shiftDaysIso(filter.todayIso, -29) to filter.todayIso
+        PieChartDateRange.CUSTOM ->
+          filter.customPieRange
+            ?: (BengaliFormatters.shiftDaysIso(filter.todayIso, -6) to filter.todayIso)
+      }
+
+    val pieExpenses =
+      effectiveAllExpenses.filter { exp ->
+        exp.dateIso >= pieStartIso && exp.dateIso <= pieEndIso
+      }
+    val pieTotal = pieExpenses.sumOf { it.amount }
+    val pieCategorySummaries =
+      if (pieTotal > 0.0) {
+        pieExpenses
+          .groupBy { CategoryCatalog.resolve(it.category, customCats) }
+          .map { (catItem, list) ->
+            val sum = list.sumOf { it.amount }
+            CategorySummary(
+              categoryItem = catItem,
+              total = sum,
+              ratio = safeRatio(sum, pieTotal),
+              count = list.size,
+            )
+          }
+          .sortedByDescending { it.total }
+      } else {
+        emptyList()
+      }
+
+    val (prevPieStartIso, prevPieEndIso) =
+      if (filter.pieChartRange == PieChartDateRange.THIS_MONTH) {
+        val prevYm = BengaliFormatters.shiftYearMonth(filter.selectedYearMonth, -1)
+        BengaliFormatters.startOfMonthIso(prevYm) to BengaliFormatters.endOfMonthIso(prevYm)
+      } else {
+        val spanDays = (BengaliFormatters.daysBetweenDates(pieStartIso, pieEndIso) + 1).coerceAtLeast(1)
+        val prevEnd = BengaliFormatters.shiftDaysIso(pieStartIso, -1)
+        val prevStart = BengaliFormatters.shiftDaysIso(prevEnd, -(spanDays - 1))
+        prevStart to prevEnd
+      }
+    val prevPieTotal =
+      effectiveAllExpenses
+        .asSequence()
+        .filter { exp -> exp.dateIso >= prevPieStartIso && exp.dateIso <= prevPieEndIso }
+        .sumOf { it.amount }
+        .takeIf { it > 0.0 }
+
+    val topPurchasedItems =
+      if (monthlyTotal > 0.0) {
+        effectiveMonthlyExpenses
+          .filter { it.itemName.isNotBlank() }
+          .groupBy { it.itemName.trim().lowercase() }
+          .map { (_, list) ->
+            val displayName = list.first().itemName.trim()
+            val sum = list.sumOf { it.amount }
+            ItemPurchaseSummary(
+              itemName = displayName,
+              total = sum,
+              ratio = safeRatio(sum, monthlyTotal),
+              count = list.size,
+            )
+          }
+          .sortedByDescending { it.total }
+          .take(7)
+      } else {
+        emptyList()
+      }
+
+    val unspecifiedPlaceLabel =
+      if (securitySlice.language == AppLanguage.ENGLISH) "Unspecified Place"
+      else "অনির্ধারিত জায়গা"
+
+    val topPlaces =
+      if (monthlyTotal > 0.0) {
+        effectiveMonthlyExpenses
+          .groupBy { it.place.trim().ifEmpty { unspecifiedPlaceLabel } }
+          .map { (place, list) ->
+            val sum = list.sumOf { it.amount }
+            PlaceSummary(
+              placeName = place,
+              total = sum,
+              ratio = safeRatio(sum, monthlyTotal),
+              count = list.size,
+            )
+          }
+          .sortedByDescending { it.total }
+          .take(7)
+      } else {
+        emptyList()
+      }
+
+    val numDays = BengaliFormatters.daysInMonth(filter.selectedYearMonth)
+    val totalsByDay =
+      effectiveMonthlyExpenses
+        .groupBy { it.dateIso.takeLast(2).toIntOrNull() ?: 1 }
+        .mapValues { (_, list) -> list.sumOf { it.amount } }
+    val dailyPoints =
+      (1..numDays).map { day ->
+        val dayStr = day.toString().padStart(2, '0')
+        DailySpendingPoint(
+          dayOfMonth = day,
+          dateIso = "${filter.selectedYearMonth}-$dayStr",
+          total = totalsByDay[day] ?: 0.0,
+        )
+      }
+
+    val pendingShopping = shoppingItems.filter { !it.isBought }
+    val boughtShopping = shoppingItems.filter { it.isBought }
+    val pendingEstimate = pendingShopping.sumOf { it.estimatedPrice }
+
+    val daysSinceBackup =
+      backupSlice.lastBackupDateIso?.let { lastIso ->
+        BengaliFormatters.daysBetweenDates(lastIso, filter.todayIso).coerceAtLeast(0)
+      }
+
+    val recentExpenseSuggestions =
+      effectiveAllExpenses
+        .asSequence()
+        .filter { it.itemName.isNotBlank() }
+        .distinctBy {
+          CategoryCatalog.resolve(it.category, customCats).key to it.itemName.trim().lowercase()
+        }
+        .map { exp ->
+          ExpenseSuggestion(
+            name = exp.itemName.trim(),
+            categoryKey = CategoryCatalog.resolve(exp.category, customCats).key,
+            place = exp.place.trim(),
+            isNeeded = exp.isNeeded,
+          )
+        }
+        .toList()
+
+    val (dhakaDateIso, dhakaTimeHm) = ReminderNotificationHelper.currentDhakaDateAndTime()
+    val dueSnapshot =
+      ReminderNotificationHelper.classifyReminders(
+        items = todoSlice.items,
+        currentDateIso = dhakaDateIso,
+        currentTimeHm = dhakaTimeHm,
+      )
+
+    return ExpenseTrackerUiState(
+      todayIso = filter.todayIso,
+      selectedYearMonth = filter.selectedYearMonth,
+      homeShowAllMonth = filter.homeShowAllMonth,
+      categories = resolvedCategories,
+      customCategoryConfigs = customCats,
+      selectedCategoryFilterKey = filter.categoryFilterKey,
+      searchQuery = filter.searchQuery,
+      todayExpenses = effectiveTodayExpenses,
+      filteredTodayExpenses = filteredToday,
+      filteredTodayTotal = filteredTodayTotal,
+      todayTotal = todayTotal,
+      todayNeededTotal = todayNeeded,
+      todayUnneededTotal = todayUnneeded,
+      monthlyExpenses = effectiveMonthlyExpenses,
+      filteredMonthlyExpenses = filteredMonthly,
+      filteredMonthlyTotal = filteredMonthlyTotal,
+      monthlyTotal = monthlyTotal,
+      monthlyNeededTotal = monthlyNeeded,
+      monthlyUnneededTotal = monthlyUnneeded,
+      monthlyBudget = effectiveBudget,
+      budgetProgressRatio = budgetRatio,
+      isBudgetWarning80 = isWarning80,
+      isBudgetExceeded = isExceeded,
+      categorySummaries = categorySummaries,
+      topPurchasedItems = topPurchasedItems,
+      topPlaces = topPlaces,
+      dailySpendingPoints = dailyPoints,
+      shoppingPending = pendingShopping,
+      shoppingBought = boughtShopping,
+      shoppingPendingEstimatedTotal = pendingEstimate,
+      recentPlaces = recentPlaces,
+      recentItemNames = recentItemNames,
+      recentExpenseSuggestions = recentExpenseSuggestions,
+      isDarkModePreference = filter.isDarkModePreference,
+      language = securitySlice.language,
+      isSecurityInitialized = true,
+      isPinLockEnabled = securitySlice.isPinLockEnabled,
+      isBiometricEnabled = securitySlice.isBiometricEnabled,
+      isAppUnlocked = securitySlice.isAppUnlocked,
+      lastBackupDateIso = backupSlice.lastBackupDateIso,
+      daysSinceLastBackup = daysSinceBackup,
+      googleAccountEmail = backupSlice.googleAccountEmail,
+      autoBackupFrequency = backupSlice.autoBackupFrequency,
+      isDriveBusy = backupSlice.isDriveBusy,
+      totalStoredExpensesCount = effectiveAllExpenses.size,
+      totalStoredBudgetsCount = backupSlice.totalBudgetsCount,
+      pendingRestorePayload = backupSlice.pendingRestore,
+      profileName = securitySlice.userProfile.name,
+      isProfileLoaded = true,
+      localAvatarPath = securitySlice.userProfile.localAvatarPath,
+      avatarUpdatedAt = securitySlice.userProfile.avatarUpdatedAt,
+      googlePhotoUrl = securitySlice.userProfile.googlePhotoUrl,
+      defaultMonthlyBudget = securitySlice.userProfile.defaultMonthlyBudget,
+      pieChartRange = filter.pieChartRange,
+      pieRangeStartIso = pieStartIso,
+      pieRangeEndIso = pieEndIso,
+      pieCategorySummaries = pieCategorySummaries,
+      pieChartTotal = pieTotal,
+      pieChartEntriesCount = pieExpenses.size,
+      pieChartPreviousTotal = prevPieTotal,
+      todoItems = todoSlice.items,
+      overdueReminders = dueSnapshot.overdueItems,
+      todayUpcomingReminders = dueSnapshot.todayUpcomingItems,
+      hasAskedNotificationPermission = securitySlice.hasAskedNotificationPermission,
+      newExpenseDraft = draftSlice.newExpenseDraft,
+      editExpenseDrafts = draftSlice.editExpenseDrafts,
+    )
+  }
+
+  // ==================== To-do Tasks & Reminders ====================
+
+  fun markNotificationPermissionAsked() {
+    viewModelScope.launch {
+      preferencesRepository.setHasAskedNotificationPermission(true)
+    }
+  }
+
+  fun saveTodoItem(
+    editingId: Long?,
+    title: String,
+    note: String,
+    reminderDateIso: String?,
+    reminderTime: String?,
+    repeat: ReminderRepeat,
+  ) {
+    val cleanTitle = title.trim()
+    if (cleanTitle.isBlank()) return
+
+    viewModelScope.launch {
+      val existing = editingId?.let { repository.getTodoItemById(it) }
+      val (todayDateIso, _) = ReminderNotificationHelper.currentDhakaDateAndTime()
+      val cleanDate = reminderDateIso?.takeIf { it.isNotBlank() }
+      val cleanTime = reminderTime?.takeIf { it.isNotBlank() }
+      val entity =
+        TodoItemEntity(
+          id = existing?.id ?: 0L,
+          title = cleanTitle,
+          note = note.trim(),
+          isDone = existing?.isDone ?: false,
+          createdDateIso = existing?.createdDateIso ?: todayDateIso,
+          createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+          reminderDateIso = cleanDate,
+          reminderTime = cleanTime,
+          repeatRule = if (cleanDate != null && cleanTime != null) repeat.name else ReminderRepeat.NONE.name,
+          calendarEventId = existing?.calendarEventId,
+          lastTriggeredKey =
+            if (existing?.reminderDateIso == cleanDate && existing?.reminderTime == cleanTime) {
+              existing?.lastTriggeredKey
+            } else {
+              null
+            },
+        )
+      val savedId = repository.saveTodoItem(entity)
+      val saved = entity.copy(id = savedId)
+
+      appContext?.let { ctx ->
+        if (saved.hasReminder && !saved.isDone) {
+          TaskReminderScheduler.scheduleTaskReminder(ctx, saved)
+        } else {
+          TaskReminderScheduler.cancelTaskReminder(ctx, saved.id)
+        }
+      }
+
+      if (saved.hasReminder && !saved.isDone) {
+        syncItemReminderInBackground(saved)
+      } else if (!saved.hasReminder && !saved.calendarEventId.isNullOrBlank()) {
+        deleteCalendarEventAndClearId(saved)
+      }
+
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) {
+          if (editingId == null) "Task saved" else "Task updated"
+        } else {
+          if (editingId == null) "নতুন কাজ সংরক্ষিত হয়েছে" else "কাজ আপডেট করা হয়েছে"
+        }
+      )
+    }
+  }
+
+  fun toggleTodoItemDone(item: TodoItemEntity) {
+    viewModelScope.launch {
+      completeOrReopenItemInternal(item, !item.isDone)
+    }
+  }
+
+  private suspend fun completeOrReopenItemInternal(item: TodoItemEntity, done: Boolean) {
+    val updated = item.copy(isDone = done)
+    repository.saveTodoItem(updated)
+    appContext?.let { ctx ->
+      if (done) {
+        TaskReminderScheduler.cancelTaskReminder(ctx, updated.id)
+      } else if (updated.hasReminder) {
+        TaskReminderScheduler.scheduleTaskReminder(ctx, updated)
+      }
+    }
+    if (done && !updated.calendarEventId.isNullOrBlank()) {
+      deleteCalendarEventAndClearId(updated)
+    } else if (!done && updated.hasReminder) {
+      syncItemReminderInBackground(updated)
+    }
+  }
+
+  fun updateTodoReminder(
+    item: TodoItemEntity,
+    reminderDateIso: String?,
+    reminderTime: String?,
+    repeat: ReminderRepeat,
+  ) {
+    viewModelScope.launch {
+      val cleanDate = reminderDateIso?.takeIf { it.isNotBlank() }
+      val cleanTime = reminderTime?.takeIf { it.isNotBlank() }
+      val updated =
+        item.copy(
+          reminderDateIso = cleanDate,
+          reminderTime = cleanTime,
+          repeatRule = if (cleanDate != null && cleanTime != null) repeat.name else ReminderRepeat.NONE.name,
+          lastTriggeredKey = null,
+        )
+      repository.saveTodoItem(updated)
+      appContext?.let { ctx ->
+        if (updated.hasReminder && !updated.isDone) {
+          TaskReminderScheduler.scheduleTaskReminder(ctx, updated)
+        } else {
+          TaskReminderScheduler.cancelTaskReminder(ctx, updated.id)
+        }
+      }
+      if (updated.hasReminder && !updated.isDone) {
+        syncItemReminderInBackground(updated)
+        _snackbarMessages.tryEmit(
+          if (latestLanguage == AppLanguage.ENGLISH) "Reminder saved" else "রিমাইন্ডার সেট হয়েছে"
+        )
+      } else {
+        if (!updated.calendarEventId.isNullOrBlank()) {
+          deleteCalendarEventAndClearId(updated)
+        }
+        _snackbarMessages.tryEmit(
+          if (latestLanguage == AppLanguage.ENGLISH) "Reminder removed" else "রিমাইন্ডার সরানো হয়েছে"
+        )
+      }
+    }
+  }
+
+  fun deleteTodoItem(item: TodoItemEntity) {
+    viewModelScope.launch {
+      deleteTodoItemInternal(item)
+      _deletedTodoUndoRequests.tryEmit(item)
+    }
+  }
+
+  fun restoreDeletedTodoItem(item: TodoItemEntity) {
+    viewModelScope.launch {
+      val savedId = repository.restoreTodoItem(item)
+      val restored = item.copy(id = savedId)
+      appContext?.let { ctx ->
+        if (!restored.isDone && restored.hasReminder) {
+          TaskReminderScheduler.scheduleTaskReminder(ctx, restored)
+        }
+      }
+      if (!restored.isDone && restored.hasReminder) {
+        syncItemReminderInBackground(restored)
+      }
+    }
+  }
+
+  private suspend fun deleteTodoItemInternal(item: TodoItemEntity) {
+    val eventId = item.calendarEventId?.takeIf { it.isNotBlank() }
+    repository.deleteTodoItem(item)
+    appContext?.let { ctx -> TaskReminderScheduler.cancelTaskReminder(ctx, item.id) }
+    if (eventId != null) {
+      val manager = driveManager ?: return
+      val isSignedIn = !preferencesRepository.googleAccountEmail.first().isNullOrBlank()
+      if (!isSignedIn) return
+      manager.tryGetSilentAccessToken().onSuccess { token ->
+        manager.deleteCalendarReminderEvent(token, eventId)
+      }
+    }
+  }
+
+  fun evaluateDueReminders(
+    overrideDateIso: String? = null,
+    overrideTimeHm: String? = null,
+  ) {
+    viewModelScope.launch {
+      reminderClockTickFlow.value += 1L
+      val items = repository.getAllTodoItemsSnapshot()
+      val (curDate, curTime) =
+        if (overrideDateIso != null && overrideTimeHm != null) {
+          overrideDateIso to overrideTimeHm
+        } else {
+          ReminderNotificationHelper.currentDhakaDateAndTime()
+        }
+      val snapshot =
+        ReminderNotificationHelper.classifyReminders(
+          items = items,
+          currentDateIso = curDate,
+          currentTimeHm = curTime,
+        )
+      for (dueItem in snapshot.newlyDueToAlert) {
+        val slotKey = dueItem.reminderSlotKey ?: continue
+        repository.saveTodoItem(dueItem.copy(lastTriggeredKey = slotKey))
+        appContext?.let { ctx ->
+          ReminderNotificationHelper.showReminderNotification(ctx, dueItem, latestLanguage)
+        }
+      }
+    }
+  }
+
+  private suspend fun syncItemReminderInBackground(item: TodoItemEntity) {
+    val manager = driveManager ?: return
+    val isSignedIn = !preferencesRepository.googleAccountEmail.first().isNullOrBlank()
+    if (!isSignedIn || !item.hasReminder || item.isDone) return
+
+    manager
+      .authorizeDriveAppData()
+      .onSuccess { outcome ->
+        when (outcome) {
+          is DriveAuthOutcome.Ready -> {
+            syncSingleItemWithToken(outcome.accessToken, item)
+          }
+          is DriveAuthOutcome.NeedsResolution -> {
+            pendingCalendarSyncItemId = item.id
+            _driveResolutionRequests.tryEmit(
+              PendingDriveAction(outcome.pendingIntent, PendingDrivePurpose.CALENDAR_SYNC)
+            )
+          }
+        }
+      }
+  }
+
+  private suspend fun deleteCalendarEventAndClearId(item: TodoItemEntity) {
+    val eventId = item.calendarEventId?.takeIf { it.isNotBlank() } ?: return
+    val manager = driveManager ?: return
+    val isSignedIn = !preferencesRepository.googleAccountEmail.first().isNullOrBlank()
+    if (!isSignedIn) return
+
+    manager.tryGetSilentAccessToken().onSuccess { token ->
+      manager.deleteCalendarReminderEvent(token, eventId).onSuccess {
+        val latest = repository.getTodoItemById(item.id)
+        if (latest != null && latest.calendarEventId == eventId) {
+          repository.saveTodoItem(latest.copy(calendarEventId = null))
+        }
+      }
+    }
+  }
+
+  private suspend fun syncSingleItemWithToken(token: String, item: TodoItemEntity) {
+    val manager = driveManager ?: return
+    if (!item.hasReminder || item.isDone) return
+    manager.upsertCalendarReminderEvent(token, item).onSuccess { eventId ->
+      val latest = repository.getTodoItemById(item.id)
+      if (latest != null && latest.calendarEventId != eventId) {
+        repository.saveTodoItem(latest.copy(calendarEventId = eventId))
+      }
+    }
+  }
+
+  private fun syncAllActiveRemindersWithCalendarToken(token: String) {
+    viewModelScope.launch {
+      val items = repository.getAllTodoItemsSnapshot()
+      items
+        .filter { !it.isDone && it.hasReminder }
+        .forEach { item ->
+          syncSingleItemWithToken(token, item)
+        }
+    }
+  }
+
+  private data class FilterSlice(
+    val todayIso: String,
+    val selectedYearMonth: String,
+    val homeShowAllMonth: Boolean,
+    val categoryFilterKey: String?,
+    val searchQuery: String,
+    val isDarkModePreference: Boolean?,
+    val pieChartRange: PieChartDateRange,
+    val customPieRange: Pair<String, String>?,
+  )
+
+  private data class BackupSlice(
+    val lastBackupDateIso: String?,
+    val googleAccountEmail: String?,
+    val autoBackupFrequency: AutoBackupFrequency,
+    val isDriveBusy: Boolean,
+    val allExpenses: List<ExpenseEntity>,
+    val totalBudgetsCount: Int,
+    val pendingRestore: BackupPayload?,
+  )
+
+  private data class SecuritySlice(
+    val language: AppLanguage,
+    val isPinLockEnabled: Boolean,
+    val isBiometricEnabled: Boolean,
+    val isAppUnlocked: Boolean,
+    val userProfile: UserProfilePrefs,
+    val customCategories: List<CustomCategoryConfig>,
+    val hasAskedNotificationPermission: Boolean,
+  )
+
+  private data class OptimisticExpenseState(
+    val pendingAdds: List<ExpenseEntity> = emptyList(),
+    val upserts: Map<Long, ExpenseEntity> = emptyMap(),
+    val deletedIds: Set<Long> = emptySet(),
+  )
+
+  private data class TodoAndOptimisticSlice(
+    val items: List<TodoItemEntity>,
+    val optimisticExpenses: OptimisticExpenseState,
+  )
+
+  private data class DraftSlice(
+    val newExpenseDraft: ExpenseDraft?,
+    val editExpenseDrafts: Map<Long, ExpenseDraft>,
+  )
+
+  private sealed interface DraftOverrideSlot {
+    data class Value(val draft: ExpenseDraft?) : DraftOverrideSlot
+  }
+
+  class Factory(
+    private val repository: ExpenseRepository,
+    private val preferencesRepository: AppPreferencesRepository,
+    private val driveManager: GoogleDriveBackupManager? = null,
+    private val appContext: Context? = null,
+  ) : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+      return ExpenseTrackerViewModel(
+        repository = repository,
+        preferencesRepository = preferencesRepository,
+        driveManager = driveManager,
+        appContext = appContext,
+      ) as T
+    }
+  }
+}
