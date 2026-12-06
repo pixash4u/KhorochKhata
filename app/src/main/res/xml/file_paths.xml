@@ -3,4 +3,11 @@
     <cache-path
         name="pdf_reports"
         path="reports/" />
+    <cache-path
+        name="camera_temp"
+        path="camera_temp/" />
+    <files-path
+        name="receipt_photos"
+        path="receipt_photos/" />
 </paths>
+

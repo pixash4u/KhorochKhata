@@ -96,6 +96,9 @@ interface IncomeDao {
     maxAmount: Double?,
   ): List<IncomeEntity>
 
+  @Query("DELETE FROM income WHERE importBatchId = :batchId")
+  suspend fun deleteIncomesByImportBatch(batchId: String): Int
+
   @Query("DELETE FROM income")
   suspend fun clearAllIncomes()
 }

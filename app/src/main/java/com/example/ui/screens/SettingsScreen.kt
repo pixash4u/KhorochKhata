@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Undo
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -100,6 +102,10 @@ import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.viewmodel.ExpenseTrackerUiState
 import com.example.util.BengaliFormatters
+import com.example.util.ReceiptPhotoStorage
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private enum class SettingsInfoSheetType {
   AUTO_BACKUP,
@@ -165,6 +171,8 @@ fun SettingsScreen(
   onSetExpectedSalaryDay: (Int?) -> Unit = {},
   onOpenPeriodHistory: () -> Unit = {},
   onSetStartWithBalanceHidden: (Boolean) -> Unit = {},
+  onSetBackupIncludePhotos: (Boolean) -> Unit = {},
+  onOpenCsvImport: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -181,7 +189,7 @@ fun SettingsScreen(
 
   val createBackupLauncher =
     rememberLauncherForActivityResult(
-      contract = ActivityResultContracts.CreateDocument("application/json")
+      contract = ActivityResultContracts.CreateDocument("*/*")
     ) { uri ->
       if (uri != null) {
         onExportBackupUri(context.contentResolver, uri)
@@ -206,12 +214,20 @@ fun SettingsScreen(
 
   val launchBackupPicker = {
     onSuppressNextAutoLock()
-    createBackupLauncher.launch(BengaliFormatters.backupFileName(uiState.todayIso))
+    val fileName =
+      if (uiState.backupIncludePhotos) {
+        "hisab-backup-${uiState.todayIso}.zip"
+      } else {
+        BengaliFormatters.backupFileName(uiState.todayIso)
+      }
+    createBackupLauncher.launch(fileName)
   }
 
   val launchRestorePicker = {
     onSuppressNextAutoLock()
-    openRestoreLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+    openRestoreLauncher.launch(
+      arrayOf("application/json", "application/zip", "application/octet-stream", "text/plain", "*/*")
+    )
   }
 
   val launchCsvPicker = {
@@ -231,6 +247,29 @@ fun SettingsScreen(
       "$formatted ($ago)"
     } else {
       strings.noBackupYet
+    }
+
+  val driveDateTimeSummary =
+    remember(uiState.lastBackupTimestampMs, uiState.lastBackupDateIso, lang, strings) {
+      val ts = uiState.lastBackupTimestampMs
+      when {
+        ts != null && ts > 0L -> {
+          val iso =
+            uiState.lastBackupDateIso
+              ?: SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(ts))
+          val dateText = BengaliFormatters.formatBengaliDate(iso, lang)
+          val rawTime = SimpleDateFormat("hh:mm a", Locale.US).format(Date(ts))
+          val timeText = BengaliFormatters.formatDigits(rawTime, lang)
+          String.format(strings.driveLastBackupFormat, "$dateText, $timeText")
+        }
+        !uiState.lastBackupDateIso.isNullOrBlank() -> {
+          String.format(
+            strings.driveLastBackupFormat,
+            BengaliFormatters.formatBengaliDate(uiState.lastBackupDateIso, lang),
+          )
+        }
+        else -> strings.driveBackupNotYet
+      }
     }
 
   Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -751,7 +790,7 @@ fun SettingsScreen(
                       modifier = Modifier.size(22.dp),
                     )
                     Text(
-                      text = strings.autoBackupTitle,
+                      text = strings.driveSectionShortTitle,
                       style = MaterialTheme.typography.titleSmall,
                       fontWeight = FontWeight.SemiBold,
                       color = MaterialTheme.colorScheme.onSurface,
@@ -844,11 +883,20 @@ fun SettingsScreen(
                   }
 
                   Text(
-                    text = "${strings.lastBackupLabelPrefix} $dateSummary",
+                    text = driveDateTimeSummary,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("auto_backup_last_date"),
                   )
+
+                  if (!uiState.lastAutoBackupError.isNullOrBlank()) {
+                    Text(
+                      text = uiState.lastAutoBackupError,
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.error,
+                      modifier = Modifier.testTag("auto_backup_error_text"),
+                    )
+                  }
 
                   Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1000,6 +1048,57 @@ fun SettingsScreen(
                 }
 
                 Row(
+                  modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Image,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                      text = strings.backupWithPhotosToggle,
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.Medium,
+                      color = MaterialTheme.colorScheme.onSurface,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (uiState.receiptPhotosTotalBytes > 0L) {
+                      Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = CircleShape,
+                      ) {
+                        Text(
+                          text =
+                            ReceiptPhotoStorage.formatStorageSize(
+                              uiState.receiptPhotosTotalBytes,
+                              lang,
+                            ),
+                          style = MaterialTheme.typography.labelSmall,
+                          fontWeight = FontWeight.SemiBold,
+                          color = MaterialTheme.colorScheme.onSecondaryContainer,
+                          modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                      }
+                    }
+                  }
+                  Switch(
+                    checked = uiState.backupIncludePhotos,
+                    onCheckedChange = onSetBackupIncludePhotos,
+                    modifier = Modifier.testTag("backup_include_photos_switch"),
+                  )
+                }
+
+                Row(
                   modifier = Modifier.fillMaxWidth(),
                   horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -1047,7 +1146,17 @@ fun SettingsScreen(
 
               SettingsRowDivider()
 
-              // 3. CSV Export row
+              // 3. CSV Import row
+              SettingsChevronRow(
+                icon = Icons.Rounded.UploadFile,
+                title = strings.csvImportTitle,
+                onClick = onOpenCsvImport,
+                modifier = Modifier.testTag("settings_import_csv_button"),
+              )
+
+              SettingsRowDivider()
+
+              // 4. CSV Export row
               SettingsChevronRow(
                 icon = Icons.Rounded.FileDownload,
                 title = strings.exportCsvButton,

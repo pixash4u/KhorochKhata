@@ -24,6 +24,7 @@ data class ExpenseDraft(
   val isNeeded: Boolean = true,
   val dateMode: DraftDateMode = DraftDateMode.TODAY,
   val dateIso: String = "",
+  val receiptPhotos: List<ReceiptPhotoAttachment> = emptyList(),
   val updatedAt: Long = System.currentTimeMillis(),
 ) {
   fun hasAnyUserData(): Boolean =
@@ -34,7 +35,8 @@ data class ExpenseDraft(
       place.isNotBlank() ||
       note.isNotBlank() ||
       !isNeeded ||
-      dateMode != DraftDateMode.TODAY
+      dateMode != DraftDateMode.TODAY ||
+      receiptPhotos.isNotEmpty()
 
   fun populatedFieldCount(): Int =
     listOf(
@@ -45,6 +47,7 @@ data class ExpenseDraft(
       note.isNotBlank(),
       !isNeeded,
       dateMode != DraftDateMode.TODAY,
+      receiptPhotos.isNotEmpty(),
     ).count { it }
 
   fun resolvedDateIso(todayIso: String = BengaliFormatters.currentDateIso()): String {
@@ -69,7 +72,8 @@ data class ExpenseDraft(
       place == expense.place &&
       note == expense.note &&
       isNeeded == expense.isNeeded &&
-      resolvedDate == expense.dateIso
+      resolvedDate == expense.dateIso &&
+      ReceiptPhotoAttachmentCodec.encodeList(receiptPhotos) == expense.receiptPhotosJson
   }
 }
 
@@ -85,6 +89,9 @@ object ExpenseDraftCodec {
       put("isNeeded", draft.isNeeded)
       put("dateMode", draft.dateMode.key)
       put("dateIso", draft.dateIso)
+      if (draft.receiptPhotos.isNotEmpty()) {
+        put("receiptPhotosJson", ReceiptPhotoAttachmentCodec.encodeList(draft.receiptPhotos))
+      }
       put("updatedAt", draft.updatedAt)
     }
 
@@ -95,6 +102,8 @@ object ExpenseDraftCodec {
     val rawCatId =
       if (obj.isNull("categoryId")) null
       else obj.optLong("categoryId", 0L).takeIf { it > 0L }
+    val photos =
+      ReceiptPhotoAttachmentCodec.decodeList(obj.optString("receiptPhotosJson", ""))
     return ExpenseDraft(
       amountText = obj.optString("amountText", ""),
       categoryKey = rawCat,
@@ -105,6 +114,7 @@ object ExpenseDraftCodec {
       isNeeded = obj.optBoolean("isNeeded", true),
       dateMode = DraftDateMode.fromKey(obj.optString("dateMode", DraftDateMode.TODAY.key)),
       dateIso = obj.optString("dateIso", ""),
+      receiptPhotos = photos,
       updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
     )
   }

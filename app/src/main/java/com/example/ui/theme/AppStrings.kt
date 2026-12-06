@@ -506,6 +506,41 @@ interface AppStrings {
   val startWithBalanceHiddenTitle: String
   val prevPeriodCd: String
   val nextPeriodCd: String
+
+  // Google Drive Auto Backup, CSV Import & Receipt Photos
+  val driveSectionShortTitle: String
+  val driveBackupNotYet: String
+  val driveLastBackupFormat: String
+  val driveRestoreFoundTitle: String
+  val driveRestoreFoundMsgFormat: String
+  val driveRestoreFoundYes: String
+  val driveRestoreFoundNo: String
+  val driveSilentErrorMsg: String
+  val receiptPhotosButton: String
+  val receiptPhotoCamera: String
+  val receiptPhotoGallery: String
+  val receiptPhotoMaxLimitMsg: String
+  val receiptPhotoViewerTitle: String
+  val receiptPhotoDeleteConfirmTitle: String
+  val receiptPhotoDeleteConfirmMsg: String
+  val receiptPhotoShareCd: String
+  val backupWithPhotosToggle: String
+  val includeReceiptPhotosPdfLabel: String
+  val csvImportTitle: String
+  val csvPickFileButton: String
+  val csvColumnMappingTitle: String
+  val csvDateFormatLabel: String
+  val csvCreateMissingCategoriesToggle: String
+  val csvDefaultCategoryLabel: String
+  val csvParseBengaliDigitsToggle: String
+  val csvSkipDuplicatesToggle: String
+  val csvPreviewTitle: String
+  val csvImportButton: String
+  val csvUndoLastImportButton: String
+  val csvImportResultFormat: String
+  val csvUndoneFormat: String
+  val csvNoValidRowsError: String
+  val csvImportingLabel: String
 }
 
 object BengaliStrings : AppStrings {
@@ -996,6 +1031,40 @@ object BengaliStrings : AppStrings {
   override val startWithBalanceHiddenTitle = "শুরুতে ব্যালেন্স লুকানো রাখুন"
   override val prevPeriodCd = "আগের মাস"
   override val nextPeriodCd = "পরবর্তী মাস"
+
+  override val driveSectionShortTitle = "অটো ব্যাকআপ"
+  override val driveBackupNotYet = "এখনো ব্যাকআপ নেওয়া হয়নি"
+  override val driveLastBackupFormat = "শেষ ব্যাকআপ: %1\$s"
+  override val driveRestoreFoundTitle = "Drive-এ ব্যাকআপ পাওয়া গেছে"
+  override val driveRestoreFoundMsgFormat = "Drive-এ ব্যাকআপ পাওয়া গেছে (%1\$s)। রিস্টোর করবেন?"
+  override val driveRestoreFoundYes = "রিস্টোর করুন"
+  override val driveRestoreFoundNo = "পরে"
+  override val driveSilentErrorMsg = "ব্যাকআপ হয়নি, ইন্টারনেট দেখুন"
+  override val receiptPhotosButton = "রসিদের ছবি"
+  override val receiptPhotoCamera = "ক্যামেরা"
+  override val receiptPhotoGallery = "গ্যালারি"
+  override val receiptPhotoMaxLimitMsg = "প্রতি খরচে সর্বোচ্চ ৩টি ছবি যোগ করা যাবে"
+  override val receiptPhotoViewerTitle = "রসিদের ছবি"
+  override val receiptPhotoDeleteConfirmTitle = "ছবিটি মুছে ফেলবেন?"
+  override val receiptPhotoDeleteConfirmMsg = "এই রসিদের ছবিটি স্থায়ীভাবে মুছে ফেলা হবে।"
+  override val receiptPhotoShareCd = "ছবি শেয়ার করুন"
+  override val backupWithPhotosToggle = "ছবিসহ ব্যাকআপ"
+  override val includeReceiptPhotosPdfLabel = "রসিদের ছবি যুক্ত করুন"
+  override val csvImportTitle = "CSV ইমপোর্ট"
+  override val csvPickFileButton = "CSV ফাইল বাছুন"
+  override val csvColumnMappingTitle = "কলাম ম্যাপ করুন"
+  override val csvDateFormatLabel = "তারিখের ধরন"
+  override val csvCreateMissingCategoriesToggle = "নতুন ক্যাটাগরি তৈরি করুন"
+  override val csvDefaultCategoryLabel = "অজানা হলে ক্যাটাগরি"
+  override val csvParseBengaliDigitsToggle = "বাংলা অঙ্ক ও ৳ চিহ্ন ধরুন"
+  override val csvSkipDuplicatesToggle = "ডুপ্লিকেট বাদ দিন"
+  override val csvPreviewTitle = "প্রিভিউ (প্রথম ২০টি)"
+  override val csvImportButton = "ইমপোর্ট করুন"
+  override val csvUndoLastImportButton = "শেষ ইমপোর্ট বাতিল"
+  override val csvImportResultFormat = "%1\$sটি যোগ হয়েছে, %2\$sটি বাদ"
+  override val csvUndoneFormat = "%1\$sটি ইমপোর্ট করা এন্ট্রি মুছে ফেলা হয়েছে"
+  override val csvNoValidRowsError = "ইমপোর্ট করার মতো কোনো সঠিক সারি নেই"
+  override val csvImportingLabel = "ইমপোর্ট হচ্ছে..."
 }
 
 object EnglishStrings : AppStrings {
@@ -1486,6 +1555,40 @@ object EnglishStrings : AppStrings {
   override val startWithBalanceHiddenTitle = "Hide balance on launch"
   override val prevPeriodCd = "Previous period"
   override val nextPeriodCd = "Next period"
+
+  override val driveSectionShortTitle = "Auto Backup"
+  override val driveBackupNotYet = "No backup yet"
+  override val driveLastBackupFormat = "Last backup: %1\$s"
+  override val driveRestoreFoundTitle = "Backup Found on Drive"
+  override val driveRestoreFoundMsgFormat = "Backup found on Drive (%1\$s). Restore now?"
+  override val driveRestoreFoundYes = "Restore"
+  override val driveRestoreFoundNo = "Later"
+  override val driveSilentErrorMsg = "Backup failed, check internet"
+  override val receiptPhotosButton = "Receipt Photos"
+  override val receiptPhotoCamera = "Camera"
+  override val receiptPhotoGallery = "Gallery"
+  override val receiptPhotoMaxLimitMsg = "Maximum 3 photos per expense"
+  override val receiptPhotoViewerTitle = "Receipt Photo"
+  override val receiptPhotoDeleteConfirmTitle = "Delete this photo?"
+  override val receiptPhotoDeleteConfirmMsg = "This receipt photo will be permanently deleted."
+  override val receiptPhotoShareCd = "Share photo"
+  override val backupWithPhotosToggle = "Include receipt photos"
+  override val includeReceiptPhotosPdfLabel = "Include receipt photos"
+  override val csvImportTitle = "CSV Import"
+  override val csvPickFileButton = "Pick CSV File"
+  override val csvColumnMappingTitle = "Map Columns"
+  override val csvDateFormatLabel = "Date Format"
+  override val csvCreateMissingCategoriesToggle = "Create new categories"
+  override val csvDefaultCategoryLabel = "Fallback Category"
+  override val csvParseBengaliDigitsToggle = "Parse Bengali digits & ৳"
+  override val csvSkipDuplicatesToggle = "Skip duplicates"
+  override val csvPreviewTitle = "Preview (First 20)"
+  override val csvImportButton = "Import Now"
+  override val csvUndoLastImportButton = "Undo Last Import"
+  override val csvImportResultFormat = "%1\$s added, %2\$s skipped"
+  override val csvUndoneFormat = "Removed %1\$s imported entries"
+  override val csvNoValidRowsError = "No valid rows to import"
+  override val csvImportingLabel = "Importing..."
 }
 
 val LocalAppStrings = staticCompositionLocalOf<AppStrings> { BengaliStrings }

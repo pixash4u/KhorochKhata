@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
       RecurringRuleEntity::class,
       PeriodEntity::class,
     ],
-  version = 14,
+  version = 15,
   exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -573,6 +573,23 @@ abstract class AppDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_14_15 =
+      object : Migration(14, 15) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            "ALTER TABLE `expenses` ADD COLUMN `receiptPhotosJson` TEXT NOT NULL DEFAULT ''"
+          )
+          db.execSQL("ALTER TABLE `expenses` ADD COLUMN `importBatchId` TEXT")
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_expenses_importBatchId` ON `expenses` (`importBatchId`)"
+          )
+          db.execSQL("ALTER TABLE `income` ADD COLUMN `importBatchId` TEXT")
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_income_importBatchId` ON `income` (`importBatchId`)"
+          )
+        }
+      }
+
     private fun seedDefaultExpenseCategoriesV12(db: SupportSQLiteDatabase) {
       CategoryCatalog.defaultEntities().forEach { cat ->
         db.execSQL(
@@ -643,6 +660,7 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_11_12,
                 MIGRATION_12_13,
                 MIGRATION_13_14,
+                MIGRATION_14_15,
               )
               .addCallback(
                 object : RoomDatabase.Callback() {

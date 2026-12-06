@@ -107,6 +107,12 @@ object BackupJsonCodec {
           put("isAutoCreated", e.isAutoCreated)
           put("recurringRuleId", e.recurringRuleId ?: JSONObject.NULL)
           put("recurringDueDateIso", e.recurringDueDateIso ?: JSONObject.NULL)
+          if (e.receiptPhotosJson.isNotBlank()) {
+            put("receiptPhotosJson", e.receiptPhotosJson)
+          }
+          if (!e.importBatchId.isNullOrBlank()) {
+            put("importBatchId", e.importBatchId)
+          }
         }
       )
     }
@@ -217,6 +223,9 @@ object BackupJsonCodec {
           put("dateIso", inc.dateIso)
           put("yearMonth", inc.yearMonth)
           put("createdAt", inc.createdAt)
+          if (!inc.importBatchId.isNullOrBlank()) {
+            put("importBatchId", inc.importBatchId)
+          }
         }
       )
     }
@@ -383,6 +392,10 @@ object BackupJsonCodec {
             isAutoCreated = obj.optBoolean("isAutoCreated", false),
             recurringRuleId = recRuleId,
             recurringDueDateIso = recDueIso,
+            receiptPhotosJson = obj.optString("receiptPhotosJson", ""),
+            importBatchId =
+              if (obj.isNull("importBatchId")) null
+              else obj.optString("importBatchId", "").ifBlank { null },
           )
         )
       }
@@ -567,6 +580,9 @@ object BackupJsonCodec {
             dateIso = dateIso,
             yearMonth = yearMonth,
             createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+            importBatchId =
+              if (obj.isNull("importBatchId")) null
+              else obj.optString("importBatchId", "").ifBlank { null },
           )
         )
       }

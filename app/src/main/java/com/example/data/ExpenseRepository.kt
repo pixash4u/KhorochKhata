@@ -17,6 +17,19 @@ sealed class UndoClosePeriodResult {
   data object NoClosedPeriodFound : UndoClosePeriodResult()
 }
 
+data class CsvImportExecutionResult(
+  val expensesInserted: Int,
+  val incomesInserted: Int,
+  val categoriesCreated: Int,
+  val periodsBackfilled: Int,
+  val batchId: String,
+)
+
+data class CsvPendingCategoryCreate(
+  val name: String,
+  val isIncome: Boolean,
+)
+
 class ExpenseRepository(private val database: AppDatabase) {
   private val expenseDao = database.expenseDao()
   private val shoppingDao = database.shoppingDao()
@@ -1053,6 +1066,184 @@ class ExpenseRepository(private val database: AppDatabase) {
         periodDao.insertAllPeriods(rebuilt)
       }
       backfillCategoryIdsLocked()
+    }
+  }
+
+  suspend fun replaceAllDataSafely(payload: BackupPayload) {
+    val snapshot =
+      database.withTransaction {
+        BackupPayload(
+          exportedDateIso = BengaliFormatters.currentDateIso(),
+          expenses = expenseDao.getAllExpensesSnapshot(),
+          shoppingItems = shoppingDao.getAllShoppingItemsSnapshot(),
+          monthlyBudgets = budgetDao.getAllBudgetsSnapshot(),
+          todoItems = todoDao.getAllTodosSnapshot(),
+          categories = categoryDao.getAllCategoriesSnapshot(),
+          incomes = incomeDao.getAllIncomesSnapshot(),
+          recurringRules = recurringRuleDao.getAllRulesSnapshot(),
+          periods = periodDao.getAllPeriodsSnapshot(),
+        )
+      }
+    try {
+      replaceAllDataFromBackup(payload)
+    } catch (t: Throwable) {
+      runCatching { replaceAllDataFromBackup(snapshot) }
+      throw t
+    }
+  }
+
+  suspend fun importCsvBatchTransaction(
+    batchId: String,
+    expensesToInsert: List<ExpenseEntity>,
+    incomesToInsert: List<IncomeEntity>,
+    newCategories: List<CsvPendingCategoryCreate>,
+    defaultFallbackBudget: Double = 0.0,
+  ): CsvImportExecutionResult {
+    ensureCategoriesSeeded()
+    return database.withTransaction {
+      var nextSort = categoryDao.getMaxSortOrder() + 1
+      var createdCatCount = 0
+      val createdExpCatIds = mutableMapOf<String, Pair<Long, String>>()
+      val createdIncCatIds = mutableMapOf<String, Pair<Long, String>>()
+
+      val existingCats = categoryDao.getAllCategoriesSnapshot()
+      newCategories.forEach { req ->
+        val trimmed = req.name.trim()
+        if (trimmed.isBlank()) return@forEach
+        val norm = trimmed.lowercase()
+        val already =
+          existingCats.firstOrNull {
+            it.isIncome == req.isIncome &&
+              (it.name.equals(trimmed, ignoreCase = true) ||
+                it.nameEn.equals(trimmed, ignoreCase = true) ||
+                it.legacyKey.equals(trimmed, ignoreCase = true))
+          }
+        if (already != null) {
+          val resolvedKey = already.legacyKey.ifBlank { "cat_${already.id}" }
+          if (req.isIncome) createdIncCatIds[norm] = already.id to resolvedKey
+          else createdExpCatIds[norm] = already.id to resolvedKey
+        } else {
+          val key = CategoryCatalog.newCustomKey()
+          val entity =
+            CategoryEntity(
+              id = 0L,
+              name = trimmed,
+              nameEn = trimmed,
+              iconKey = if (req.isIncome) "money_bag" else "category",
+              colorHex = if (req.isIncome) 0xFF0F5C4AL else 0xFF5C768DL,
+              sortOrder = nextSort++,
+              isDefault = false,
+              isHidden = false,
+              legacyKey = key,
+              namePlaceholder = "",
+              placeLabel = "",
+              isIncome = req.isIncome,
+            )
+          val newId = categoryDao.insertCategory(entity)
+          createdCatCount++
+          if (req.isIncome) createdIncCatIds[norm] = newId to key
+          else createdExpCatIds[norm] = newId to key
+        }
+      }
+
+      val normalizedExpenses =
+        expensesToInsert.map { exp ->
+          val createdPair = createdExpCatIds[exp.category.trim().lowercase()]
+          val (resolvedId, resolvedKey) =
+            createdPair ?: resolveCategoryForEntity(exp.categoryId, exp.category)
+          exp.copy(
+            id = 0L,
+            categoryId = resolvedId,
+            category = resolvedKey,
+            yearMonth =
+              exp.yearMonth.ifBlank { BengaliFormatters.yearMonthFromDate(exp.dateIso) },
+            importBatchId = batchId,
+          )
+        }
+      if (normalizedExpenses.isNotEmpty()) {
+        expenseDao.insertAllExpenses(normalizedExpenses)
+      }
+
+      val normalizedIncomes =
+        incomesToInsert.map { inc ->
+          val createdPair = createdIncCatIds[inc.category.trim().lowercase()]
+          val (resolvedId, resolvedKey) =
+            createdPair ?: resolveIncomeCategoryForEntity(inc.categoryId, inc.category)
+          inc.copy(
+            id = 0L,
+            categoryId = resolvedId,
+            category = resolvedKey,
+            yearMonth =
+              inc.yearMonth.ifBlank { BengaliFormatters.yearMonthFromDate(inc.dateIso) },
+            importBatchId = batchId,
+          )
+        }
+      if (normalizedIncomes.isNotEmpty()) {
+        incomeDao.insertAllIncomes(normalizedIncomes)
+      }
+
+      // Align historical salary-cycle periods for any imported dates preceding existing periods
+      val existingPeriods = periodDao.getAllPeriodsSnapshot().sortedBy { it.startDate }
+      var backfilledPeriods = 0
+      if (existingPeriods.isNotEmpty()) {
+        val earliestStart = existingPeriods.first().startDate
+        val importedDatesBeforeEarliest =
+          (normalizedExpenses.map { it.dateIso } + normalizedIncomes.map { it.dateIso })
+            .filter { it.isNotBlank() && it < earliestStart }
+        if (importedDatesBeforeEarliest.isNotEmpty()) {
+          val dayBeforeEarliest = BengaliFormatters.shiftDaysIso(earliestStart, -1)
+          val olderMonths =
+            importedDatesBeforeEarliest
+              .map { BengaliFormatters.yearMonthFromDate(it) }
+              .distinct()
+              .sorted()
+          val legacyBudgets = budgetDao.getAllBudgetsSnapshot()
+          val fallbackBudget =
+            defaultFallbackBudget.takeIf { it > 0.0 }
+              ?: existingPeriods.last().budget.takeIf { it > 0.0 }
+              ?: 0.0
+          val nowMillis = System.currentTimeMillis()
+          val toCreate =
+            olderMonths.mapNotNull { ym ->
+              val mStart = BengaliFormatters.startOfMonthIso(ym)
+              val mEnd = BengaliFormatters.endOfMonthIso(ym)
+              val boundedEnd = if (mEnd <= dayBeforeEarliest) mEnd else dayBeforeEarliest
+              if (mStart <= boundedEnd) {
+                val monthBudget =
+                  legacyBudgets.firstOrNull { it.yearMonth == ym }?.limitAmount ?: fallbackBudget
+                PeriodEntity(
+                  id = 0L,
+                  startDate = mStart,
+                  endDate = boundedEnd,
+                  budget = monthBudget,
+                  carryOver = 0.0,
+                  closedAt = nowMillis,
+                )
+              } else null
+            }
+          if (toCreate.isNotEmpty()) {
+            periodDao.insertAllPeriods(toCreate)
+            backfilledPeriods = toCreate.size
+          }
+        }
+      }
+
+      CsvImportExecutionResult(
+        expensesInserted = normalizedExpenses.size,
+        incomesInserted = normalizedIncomes.size,
+        categoriesCreated = createdCatCount,
+        periodsBackfilled = backfilledPeriods,
+        batchId = batchId,
+      )
+    }
+  }
+
+  suspend fun undoCsvImportBatchTransaction(batchId: String): Int {
+    if (batchId.isBlank()) return 0
+    return database.withTransaction {
+      val expDeleted = expenseDao.deleteExpensesByImportBatch(batchId)
+      val incDeleted = incomeDao.deleteIncomesByImportBatch(batchId)
+      expDeleted + incDeleted
     }
   }
 

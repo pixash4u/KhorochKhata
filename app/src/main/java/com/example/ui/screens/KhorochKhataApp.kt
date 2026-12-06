@@ -41,6 +41,8 @@ import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -60,6 +62,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -129,6 +132,7 @@ const val ROUTE_RECURRING = "recurring"
 const val ROUTE_SEARCH = "search"
 const val ROUTE_PERIOD_HISTORY = "period_history"
 const val ROUTE_YEARLY_REPORT = "yearly_report"
+const val ROUTE_CSV_IMPORT = "csv_import"
 
 private data class NavDestinationItem(
   val route: String,
@@ -459,7 +463,8 @@ fun KhorochKhataApp(
           currentRoute == ROUTE_RECURRING ||
           currentRoute == ROUTE_SEARCH ||
           currentRoute == ROUTE_PERIOD_HISTORY ||
-          currentRoute == ROUTE_YEARLY_REPORT
+          currentRoute == ROUTE_YEARLY_REPORT ||
+          currentRoute == ROUTE_CSV_IMPORT
 
       Row(modifier = Modifier.fillMaxSize()) {
         if (useNavigationRail && !isFullScreenProfile) {
@@ -848,6 +853,20 @@ fun KhorochKhataApp(
                   navController.navigate(ROUTE_PERIOD_HISTORY) { launchSingleTop = true }
                 },
                 onSetStartWithBalanceHidden = viewModel::setStartWithBalanceHidden,
+                onSetBackupIncludePhotos = viewModel::setBackupIncludePhotos,
+                onOpenCsvImport = {
+                  navController.navigate(ROUTE_CSV_IMPORT) { launchSingleTop = true }
+                },
+              )
+            }
+            composable(ROUTE_CSV_IMPORT) {
+              CsvImportScreen(
+                uiState = uiState,
+                onNavigateBack = { navController.popBackStack() },
+                onSuppressNextAutoLock = viewModel::suppressNextAutoLock,
+                onLoadDuplicateKeys = viewModel::getCsvDuplicateKeysSnapshot,
+                onExecuteImport = viewModel::executeCsvImport,
+                onUndoLastImport = viewModel::undoLastCsvImport,
               )
             }
             composable(ROUTE_SEARCH) {
@@ -1023,6 +1042,24 @@ fun KhorochKhataApp(
             editingExpense = null
             editingIncome = null
           },
+          onSaveExpenseWithRepeatAndPhotos = { id, amount, itemName, categoryKey, place, note, dateIso, isNeeded, repeatMonthly, receiptPhotos ->
+            viewModel.saveExpense(
+              editingId = id,
+              amount = amount,
+              itemName = itemName,
+              categoryKey = categoryKey,
+              place = place,
+              note = note,
+              dateIso = dateIso,
+              isNeeded = isNeeded,
+              repeatMonthly = repeatMonthly,
+              receiptPhotos = receiptPhotos,
+            )
+            showExpenseSheet = false
+            editingExpense = null
+            editingIncome = null
+          },
+          onSuppressNextAutoLock = viewModel::suppressNextAutoLock,
         )
       }
 
@@ -1063,12 +1100,13 @@ fun KhorochKhataApp(
           onShiftPeriod = viewModel::shiftSelectedPeriod,
           canPrevPeriod = uiState.canSelectPrevPeriod,
           canNextPeriod = uiState.canSelectNextPeriod,
-          onGeneratePdf = { ym, includeList ->
+          onGeneratePdf = { ym, includeList, includePhotos ->
             viewModel.generateMonthlyPdfReport(
               context = context,
               yearMonth = ym,
               includeExpenseList = includeList,
               periodIdOverride = uiState.selectedPeriod.id,
+              includeReceiptPhotos = includePhotos,
             )
           },
           onResetState = viewModel::resetPdfReportState,
@@ -1183,6 +1221,40 @@ fun KhorochKhataApp(
             showNotificationPermDialog = false
             viewModel.suppressNextAutoLock()
             ReminderNotificationHelper.openAppNotificationSettings(context)
+          },
+        )
+      }
+
+      uiState.pendingDriveRestorePrompt?.let { prompt ->
+        AlertDialog(
+          onDismissRequest = viewModel::dismissPendingDriveRestorePrompt,
+          title = {
+            Text(
+              text = strings.driveRestoreFoundTitle,
+              style = MaterialTheme.typography.titleLarge,
+            )
+          },
+          text = {
+            Text(
+              text = String.format(strings.driveRestoreFoundMsgFormat, prompt.modifiedLabel),
+              style = MaterialTheme.typography.bodyMedium,
+            )
+          },
+          confirmButton = {
+            Button(
+              onClick = { viewModel.confirmPendingDriveRestorePrompt(context) },
+              modifier = Modifier.testTag("drive_restore_prompt_yes_button"),
+            ) {
+              Text(strings.driveRestoreFoundYes)
+            }
+          },
+          dismissButton = {
+            TextButton(
+              onClick = viewModel::dismissPendingDriveRestorePrompt,
+              modifier = Modifier.testTag("drive_restore_prompt_no_button"),
+            ) {
+              Text(strings.driveRestoreFoundNo)
+            }
           },
         )
       }

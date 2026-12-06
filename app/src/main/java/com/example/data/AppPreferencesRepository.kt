@@ -66,6 +66,12 @@ class AppPreferencesRepository(private val context: Context) {
   private val keyStartWithBalanceHidden = booleanPreferencesKey("start_with_balance_hidden")
   private val keyLastSalaryReminderPeriodKey =
     stringPreferencesKey("last_salary_reminder_period_key")
+  private val keyLastBackupTimestampMs = longPreferencesKey("last_backup_timestamp_ms")
+  private val keyBackupIncludePhotos = booleanPreferencesKey("backup_include_photos")
+  private val keyLastAutoBackupError = stringPreferencesKey("last_auto_backup_error")
+  private val keyLastCsvImportBatchId = stringPreferencesKey("last_csv_import_batch_id")
+  private val keyLastCsvImportSummary = stringPreferencesKey("last_csv_import_summary")
+  private val keyPromptedDriveRestoreEmail = stringPreferencesKey("prompted_drive_restore_email")
 
   private fun editDraftKey(expenseId: Long) = stringPreferencesKey("expense_edit_draft_$expenseId")
 
@@ -158,6 +164,24 @@ class AppPreferencesRepository(private val context: Context) {
       prefs[keyLastSalaryReminderPeriodKey]
     }
 
+  val lastBackupTimestampMs: Flow<Long?> =
+    context.appPreferencesDataStore.data.map { prefs -> prefs[keyLastBackupTimestampMs] }
+
+  val backupIncludePhotos: Flow<Boolean> =
+    context.appPreferencesDataStore.data.map { prefs -> prefs[keyBackupIncludePhotos] ?: false }
+
+  val lastAutoBackupError: Flow<String?> =
+    context.appPreferencesDataStore.data.map { prefs -> prefs[keyLastAutoBackupError] }
+
+  val lastCsvImportBatchId: Flow<String?> =
+    context.appPreferencesDataStore.data.map { prefs -> prefs[keyLastCsvImportBatchId] }
+
+  val lastCsvImportSummary: Flow<String?> =
+    context.appPreferencesDataStore.data.map { prefs -> prefs[keyLastCsvImportSummary] }
+
+  val promptedDriveRestoreEmail: Flow<String?> =
+    context.appPreferencesDataStore.data.map { prefs -> prefs[keyPromptedDriveRestoreEmail] }
+
   val incomeEditDrafts: Flow<Map<Long, IncomeDraft>> =
     context.appPreferencesDataStore.data.map { prefs ->
       buildMap {
@@ -230,6 +254,8 @@ class AppPreferencesRepository(private val context: Context) {
     context.appPreferencesDataStore.edit { prefs ->
       prefs.remove(keyGoogleAccountEmail)
       prefs.remove(keyGooglePhotoUrl)
+      prefs.remove(keyLastAutoBackupError)
+      prefs.remove(keyPromptedDriveRestoreEmail)
       prefs[keyAutoBackupFrequency] = AutoBackupFrequency.OFF.key
     }
   }
@@ -237,6 +263,54 @@ class AppPreferencesRepository(private val context: Context) {
   suspend fun setAutoBackupFrequency(frequency: AutoBackupFrequency) {
     context.appPreferencesDataStore.edit { prefs ->
       prefs[keyAutoBackupFrequency] = frequency.key
+    }
+  }
+
+  suspend fun setLastBackupSuccess(timestampMillis: Long, dateIso: String) {
+    context.appPreferencesDataStore.edit { prefs ->
+      prefs[keyLastBackupDateIso] = dateIso
+      prefs[keyLastBackupTimestampMs] = timestampMillis
+      prefs.remove(keyLastAutoBackupError)
+    }
+  }
+
+  suspend fun setLastAutoBackupError(message: String?) {
+    context.appPreferencesDataStore.edit { prefs ->
+      if (message.isNullOrBlank()) {
+        prefs.remove(keyLastAutoBackupError)
+      } else {
+        prefs[keyLastAutoBackupError] = message
+      }
+    }
+  }
+
+  suspend fun setBackupIncludePhotos(enabled: Boolean) {
+    context.appPreferencesDataStore.edit { prefs -> prefs[keyBackupIncludePhotos] = enabled }
+  }
+
+  suspend fun setLastCsvImportInfo(batchId: String?, summary: String?) {
+    context.appPreferencesDataStore.edit { prefs ->
+      if (batchId.isNullOrBlank()) {
+        prefs.remove(keyLastCsvImportBatchId)
+        prefs.remove(keyLastCsvImportSummary)
+      } else {
+        prefs[keyLastCsvImportBatchId] = batchId
+        if (!summary.isNullOrBlank()) {
+          prefs[keyLastCsvImportSummary] = summary
+        } else {
+          prefs.remove(keyLastCsvImportSummary)
+        }
+      }
+    }
+  }
+
+  suspend fun setPromptedDriveRestoreEmail(email: String?) {
+    context.appPreferencesDataStore.edit { prefs ->
+      if (email.isNullOrBlank()) {
+        prefs.remove(keyPromptedDriveRestoreEmail)
+      } else {
+        prefs[keyPromptedDriveRestoreEmail] = email
+      }
     }
   }
 
@@ -492,6 +566,12 @@ class AppPreferencesRepository(private val context: Context) {
       prefs.remove(keyHasCompletedPeriodSetup)
       prefs.remove(keyExpectedSalaryDay)
       prefs.remove(keyLastSalaryReminderPeriodKey)
+      prefs.remove(keyLastBackupTimestampMs)
+      prefs[keyBackupIncludePhotos] = false
+      prefs.remove(keyLastAutoBackupError)
+      prefs.remove(keyLastCsvImportBatchId)
+      prefs.remove(keyLastCsvImportSummary)
+      prefs.remove(keyPromptedDriveRestoreEmail)
       prefs[keyStartWithBalanceHidden] = false
       prefs.asMap().keys
         .filter {

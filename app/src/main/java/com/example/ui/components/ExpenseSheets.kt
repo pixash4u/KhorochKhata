@@ -1,11 +1,16 @@
 package com.example.ui.components
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +29,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -34,16 +41,19 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.HighlightOff
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardHide
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -71,6 +81,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -79,10 +90,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -96,6 +110,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.data.CategoryCatalog
 import com.example.data.CategoryItem
 import com.example.data.DraftDateMode
@@ -104,14 +120,19 @@ import com.example.data.ExpenseDraft
 import com.example.data.ExpenseEntity
 import com.example.data.IncomeDraft
 import com.example.data.IncomeEntity
+import com.example.data.ReceiptPhotoAttachment
 import com.example.data.ShoppingItemEntity
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.viewmodel.ExpenseSuggestion
 import com.example.util.BengaliFormatters
+import com.example.util.ReceiptPhotoStorage
+import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal class KeyboardStateHolder {
   var isVisible by mutableStateOf(false)
@@ -221,6 +242,13 @@ private class ExpenseFormHolder(
       }
     )
   var isNeeded by mutableStateOf(initialRestoredDraft?.isNeeded ?: editingExpense?.isNeeded ?: true)
+  var receiptPhotos by
+    mutableStateOf(
+      initialRestoredDraft?.receiptPhotos ?: editingExpense?.receiptPhotos ?: emptyList()
+    )
+  val newlyAddedPhotoPaths = mutableStateListOf<String>()
+  var activeViewerPhoto by mutableStateOf<ReceiptPhotoAttachment?>(null)
+  var isProcessingPhotos by mutableStateOf(false)
   var repeatMonthly by mutableStateOf(false)
   var didSaveSuccess by mutableStateOf(false)
   var hasClearedWithoutEdits by mutableStateOf(false)
@@ -239,6 +267,7 @@ private class ExpenseFormHolder(
       isNeeded = isNeeded,
       dateMode = dateSelectionMode,
       dateIso = dateIso,
+      receiptPhotos = receiptPhotos,
       updatedAt = System.currentTimeMillis(),
     )
 
@@ -266,6 +295,13 @@ private class ExpenseFormHolder(
     placeText = ""
     noteText = ""
     isNeeded = true
+    receiptPhotos.forEach { photo ->
+      if (photo.photoPath in newlyAddedPhotoPaths) {
+        ReceiptPhotoStorage.deleteAttachmentFiles(photo)
+      }
+    }
+    newlyAddedPhotoPaths.clear()
+    receiptPhotos = emptyList()
     dateSelectionMode = DraftDateMode.TODAY
     dateIso = todayIso
     showAmountError = false
@@ -455,8 +491,22 @@ fun ExpenseEntrySheet(
     isNeeded: Boolean,
     repeatMonthly: Boolean,
   ) -> Unit)? = null,
+  onSaveExpenseWithRepeatAndPhotos: ((
+    editingId: Long?,
+    amount: Double,
+    itemName: String,
+    categoryKey: String,
+    place: String,
+    note: String,
+    dateIso: String,
+    isNeeded: Boolean,
+    repeatMonthly: Boolean,
+    receiptPhotos: List<ReceiptPhotoAttachment>,
+  ) -> Unit)? = null,
+  onSuppressNextAutoLock: () -> Unit = {},
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val context = LocalContext.current
   val strings = LocalAppStrings.current
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
@@ -542,6 +592,85 @@ fun ExpenseEntrySheet(
     onDismiss()
   }
 
+  var pendingCameraPhotoFile by remember { mutableStateOf<File?>(null) }
+  val cameraLauncher =
+    rememberLauncherForActivityResult(contract = ActivityResultContracts.TakePicture()) { success ->
+      val file = pendingCameraPhotoFile
+      pendingCameraPhotoFile = null
+      if (success && file != null && file.exists()) {
+        outerCoroutineScope.launch {
+          expenseForm.isProcessingPhotos = true
+          try {
+            val attachment =
+              withContext(Dispatchers.IO) {
+                ReceiptPhotoStorage.importFromFile(context, file, deleteSourceAfter = true)
+              }
+            if (attachment != null) {
+              if (expenseForm.receiptPhotos.size >= ReceiptPhotoStorage.MAX_PHOTOS_PER_EXPENSE) {
+                ReceiptPhotoStorage.deleteAttachmentFiles(attachment)
+                Toast.makeText(context, strings.receiptPhotoMaxLimitMsg, Toast.LENGTH_SHORT).show()
+              } else {
+                val updated = expenseForm.receiptPhotos + attachment
+                expenseForm.newlyAddedPhotoPaths.add(attachment.photoPath)
+                expenseForm.receiptPhotos = updated
+                expenseForm.hasClearedWithoutEdits = false
+                expenseForm.persistDraftNow(
+                  expenseForm.buildDraftSnapshot().copy(receiptPhotos = updated)
+                )
+              }
+            }
+          } finally {
+            expenseForm.isProcessingPhotos = false
+          }
+        }
+      } else {
+        file?.delete()
+      }
+    }
+
+  val galleryLauncher =
+    rememberLauncherForActivityResult(
+      contract =
+        ActivityResultContracts.PickMultipleVisualMedia(ReceiptPhotoStorage.MAX_PHOTOS_PER_EXPENSE)
+    ) { uris ->
+      if (uris.isNotEmpty()) {
+        outerCoroutineScope.launch {
+          expenseForm.isProcessingPhotos = true
+          try {
+            val remainingSlots =
+              (ReceiptPhotoStorage.MAX_PHOTOS_PER_EXPENSE - expenseForm.receiptPhotos.size)
+                .coerceAtLeast(0)
+            if (remainingSlots == 0) {
+              Toast.makeText(context, strings.receiptPhotoMaxLimitMsg, Toast.LENGTH_SHORT).show()
+              return@launch
+            }
+            val pickedUris = uris.take(remainingSlots)
+            if (uris.size > remainingSlots) {
+              Toast.makeText(context, strings.receiptPhotoMaxLimitMsg, Toast.LENGTH_SHORT).show()
+            }
+            val imported =
+              withContext(Dispatchers.IO) {
+                pickedUris.mapNotNull { uri -> ReceiptPhotoStorage.importAndCompressUri(context, uri) }
+              }
+            if (imported.isNotEmpty()) {
+              imported.forEach { expenseForm.newlyAddedPhotoPaths.add(it.photoPath) }
+              val updated =
+                (expenseForm.receiptPhotos + imported).take(
+                  ReceiptPhotoStorage.MAX_PHOTOS_PER_EXPENSE
+                )
+              expenseForm.receiptPhotos = updated
+              expenseForm.hasClearedWithoutEdits = false
+              expenseForm.persistDraftNow(
+                expenseForm.buildDraftSnapshot().copy(receiptPhotos = updated)
+              )
+            }
+          } finally {
+            expenseForm.isProcessingPhotos = false
+          }
+        }
+      }
+    }
+
   ModalBottomSheet(
     onDismissRequest = closeWithAutoSave,
     sheetState = sheetState,
@@ -552,6 +681,30 @@ fun ExpenseEntrySheet(
     val dismissKeyboard: () -> Unit = {
       focusManager.clearFocus()
       keyboardController?.hide()
+    }
+
+    val launchCameraPhoto: () -> Unit = {
+      if (expenseForm.receiptPhotos.size >= ReceiptPhotoStorage.MAX_PHOTOS_PER_EXPENSE) {
+        Toast.makeText(context, strings.receiptPhotoMaxLimitMsg, Toast.LENGTH_SHORT).show()
+      } else {
+        dismissKeyboard()
+        onSuppressNextAutoLock()
+        val (file, uri) = ReceiptPhotoStorage.createCameraTempUri(context)
+        pendingCameraPhotoFile = file
+        cameraLauncher.launch(uri)
+      }
+    }
+
+    val launchGalleryPhotos: () -> Unit = {
+      if (expenseForm.receiptPhotos.size >= ReceiptPhotoStorage.MAX_PHOTOS_PER_EXPENSE) {
+        Toast.makeText(context, strings.receiptPhotoMaxLimitMsg, Toast.LENGTH_SHORT).show()
+      } else {
+        dismissKeyboard()
+        onSuppressNextAutoLock()
+        galleryLauncher.launch(
+          PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+      }
     }
 
     BackHandler {
@@ -711,6 +864,9 @@ fun ExpenseEntrySheet(
             dismissKeyboard = dismissKeyboard,
             onOpenInlineCategory = { uiStateHolder.showInlineCategoryDialog = true },
             onOpenDatePicker = { uiStateHolder.showDatePicker = true },
+            onTakePhoto = launchCameraPhoto,
+            onPickPhotos = launchGalleryPhotos,
+            onViewPhoto = { expenseForm.activeViewerPhoto = it },
           )
         }
       }
@@ -798,10 +954,26 @@ fun ExpenseEntrySheet(
                     val finalDateIso = expenseForm.dateIso
                     val finalIsNeeded = expenseForm.isNeeded
                     val finalRepeatMonthly = expenseForm.repeatMonthly && editingExpense == null
+                    val finalPhotos = expenseForm.receiptPhotos.toList()
                     expenseForm.didSaveSuccess = true
+                    expenseForm.newlyAddedPhotoPaths.clear()
                     expenseForm.clearFormAndDraft()
+                    val photoRepeatSaver = onSaveExpenseWithRepeatAndPhotos
                     val repeatSaver = onSaveExpenseWithRepeat
-                    if (repeatSaver != null) {
+                    if (photoRepeatSaver != null) {
+                      photoRepeatSaver.invoke(
+                        editingExpense?.id,
+                        parsed,
+                        finalItemName,
+                        catKey,
+                        finalPlace,
+                        finalNote,
+                        finalDateIso,
+                        finalIsNeeded,
+                        finalRepeatMonthly,
+                        finalPhotos,
+                      )
+                    } else if (repeatSaver != null) {
                       repeatSaver.invoke(
                         editingExpense?.id,
                         parsed,
@@ -980,6 +1152,27 @@ fun ExpenseEntrySheet(
           uiStateHolder.showInlineCategoryDialog = false
         }
       },
+    )
+  }
+
+  expenseForm.activeViewerPhoto?.let { activePhoto ->
+    ReceiptPhotoViewerDialog(
+      attachment = activePhoto,
+      onDismiss = { expenseForm.activeViewerPhoto = null },
+      onDelete = {
+        val remaining = expenseForm.receiptPhotos.filterNot { it.photoPath == activePhoto.photoPath }
+        if (activePhoto.photoPath in expenseForm.newlyAddedPhotoPaths) {
+          expenseForm.newlyAddedPhotoPaths.remove(activePhoto.photoPath)
+          ReceiptPhotoStorage.deleteAttachmentFiles(activePhoto)
+        }
+        expenseForm.receiptPhotos = remaining
+        expenseForm.hasClearedWithoutEdits = false
+        expenseForm.activeViewerPhoto = null
+        expenseForm.persistDraftNow(
+          expenseForm.buildDraftSnapshot().copy(receiptPhotos = remaining)
+        )
+      },
+      onSuppressNextAutoLock = onSuppressNextAutoLock,
     )
   }
 }
@@ -1304,7 +1497,11 @@ private fun ExpenseEntryFormFields(
   dismissKeyboard: () -> Unit,
   onOpenInlineCategory: () -> Unit,
   onOpenDatePicker: () -> Unit,
+  onTakePhoto: () -> Unit = {},
+  onPickPhotos: () -> Unit = {},
+  onViewPhoto: (ReceiptPhotoAttachment) -> Unit = {},
 ) {
+  val context = LocalContext.current
   val semantic = LocalSemanticColors.current
   val strings = LocalAppStrings.current
   val lang = LocalAppLanguage.current
@@ -1711,6 +1908,126 @@ private fun ExpenseEntryFormFields(
         }
         .testTag("expense_note_input"),
   )
+
+  Surface(
+    color = MaterialTheme.colorScheme.surfaceContainerLow,
+    shape = RoundedCornerShape(14.dp),
+    modifier = Modifier.fillMaxWidth().testTag("receipt_photos_section"),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(12.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(
+          text =
+            "${strings.receiptPhotosButton} (${BengaliFormatters.formatInt(form.receiptPhotos.size, lang)}/${BengaliFormatters.formatInt(ReceiptPhotoStorage.MAX_PHOTOS_PER_EXPENSE, lang)})",
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (form.isProcessingPhotos) {
+          CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        OutlinedButton(
+          onClick = onTakePhoto,
+          enabled =
+            !form.isProcessingPhotos &&
+              form.receiptPhotos.size < ReceiptPhotoStorage.MAX_PHOTOS_PER_EXPENSE,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.weight(1f).height(48.dp).testTag("receipt_camera_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.CameraAlt,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            text = strings.receiptPhotoCamera,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        OutlinedButton(
+          onClick = onPickPhotos,
+          enabled =
+            !form.isProcessingPhotos &&
+              form.receiptPhotos.size < ReceiptPhotoStorage.MAX_PHOTOS_PER_EXPENSE,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.weight(1f).height(48.dp).testTag("receipt_gallery_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.PhotoLibrary,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            text = strings.receiptPhotoGallery,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+
+      if (form.receiptPhotos.isNotEmpty()) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          itemsIndexed(
+            items = form.receiptPhotos,
+            key = { _, item -> item.photoPath },
+          ) { index, photo ->
+            val previewFile =
+              remember(photo.thumbPath, photo.photoPath, photo.fileName) {
+                ReceiptPhotoStorage.resolveExistingThumbFile(context, photo)
+                  ?: ReceiptPhotoStorage.resolveExistingPhotoFile(context, photo)
+              }
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = MaterialTheme.colorScheme.surfaceContainer,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              modifier =
+                Modifier.size(72.dp)
+                  .clip(RoundedCornerShape(12.dp))
+                  .clickable { onViewPhoto(photo) }
+                  .testTag("receipt_photo_thumb_$index"),
+            ) {
+              if (previewFile != null) {
+                AsyncImage(
+                  model =
+                    ImageRequest.Builder(context)
+                      .data(previewFile)
+                      .crossfade(true)
+                      .build(),
+                  contentDescription = strings.receiptPhotosButton,
+                  contentScale = ContentScale.Crop,
+                  modifier = Modifier.size(72.dp),
+                )
+              } else {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(
+                    imageVector = Icons.Rounded.PhotoLibrary,
+                    contentDescription = strings.receiptPhotosButton,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
 
   Text(
     text = "${strings.datePrefix} ${BengaliFormatters.formatBengaliDate(form.dateIso, lang)}",

@@ -122,6 +122,12 @@ interface ExpenseDao {
     isNeeded: Boolean?,
   ): List<ExpenseEntity>
 
+  @Query("SELECT * FROM expenses WHERE importBatchId = :batchId")
+  suspend fun getExpensesByImportBatch(batchId: String): List<ExpenseEntity>
+
+  @Query("DELETE FROM expenses WHERE importBatchId = :batchId")
+  suspend fun deleteExpensesByImportBatch(batchId: String): Int
+
   @Query("DELETE FROM expenses")
   suspend fun clearAllExpenses()
 }

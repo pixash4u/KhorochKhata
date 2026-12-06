@@ -20,6 +20,9 @@ import com.example.data.CategoryEntity
 import com.example.data.CategoryItem
 import com.example.data.CustomCategoryConfig
 import com.example.data.DriveAuthOutcome
+import com.example.data.DriveOfflineException
+import com.example.data.DriveRateOrQuotaException
+import com.example.data.DriveUnauthorizedException
 import com.example.data.ExpenseCategory
 import com.example.data.ExpenseDraft
 import com.example.data.ExpenseEntity
@@ -30,6 +33,8 @@ import com.example.data.IncomeDraft
 import com.example.data.IncomeEntity
 import com.example.data.MonthlyBudgetEntity
 import com.example.data.PeriodEntity
+import com.example.data.ReceiptPhotoAttachment
+import com.example.data.ReceiptPhotoAttachmentCodec
 import com.example.data.RecurringFrequency
 import com.example.data.RecurringRuleEntity
 import com.example.data.ReminderRepeat
@@ -38,11 +43,14 @@ import com.example.data.TodoItemEntity
 import com.example.data.UndoClosePeriodResult
 import com.example.data.UserProfilePrefs
 import com.example.ui.theme.AppLanguage
+import com.example.worker.DriveAutoBackupScheduler
 import com.example.worker.RecurringExecutionCoordinator
 import com.example.worker.RecurringExpenseScheduler
 import com.example.util.AvatarStorageHelper
 import com.example.util.BengaliFormatters
 import com.example.util.CsvExporter
+import com.example.util.CsvImportPlan
+import com.example.util.CsvImporter
 import com.example.util.GeneratedPdfResult
 import com.example.util.MonthlyPdfGenerator
 import com.example.util.MonthlyPdfReportInput
@@ -50,6 +58,7 @@ import com.example.util.PeriodAnalyticsEngine
 import com.example.util.PeriodComparisonResult
 import com.example.util.PeriodMetricsSummary
 import com.example.util.PinHasher
+import com.example.util.ReceiptPhotoStorage
 import com.example.util.ReminderNotificationHelper
 import com.example.util.SalaryCyclePaceResult
 import com.example.util.SearchCriteria
@@ -57,6 +66,10 @@ import com.example.util.SearchResultsSummary
 import com.example.util.TaskReminderScheduler
 import com.example.util.YearlyPdfReportInput
 import com.example.util.YearlyReportSummary
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -143,6 +156,11 @@ data class PendingDriveAction(
   val purpose: PendingDrivePurpose,
 )
 
+data class DriveRestorePromptState(
+  val modifiedLabel: String,
+  val accountEmail: String,
+)
+
 enum class PieChartDateRange(val key: String) {
   THIS_MONTH("month"),
   THIS_WEEK("week"),
@@ -202,13 +220,21 @@ data class ExpenseTrackerUiState(
   val isBiometricEnabled: Boolean = false,
   val isAppUnlocked: Boolean = true,
   val lastBackupDateIso: String? = null,
+  val lastBackupTimestampMs: Long? = null,
   val daysSinceLastBackup: Int? = null,
   val googleAccountEmail: String? = null,
   val autoBackupFrequency: AutoBackupFrequency = AutoBackupFrequency.EVERY_7_DAYS,
+  val backupIncludePhotos: Boolean = false,
+  val lastAutoBackupError: String? = null,
+  val receiptPhotosTotalBytes: Long = 0L,
   val isDriveBusy: Boolean = false,
   val totalStoredExpensesCount: Int = 0,
   val totalStoredBudgetsCount: Int = 0,
   val pendingRestorePayload: BackupPayload? = null,
+  val pendingDriveRestorePrompt: DriveRestorePromptState? = null,
+  val lastCsvImportBatchId: String? = null,
+  val lastCsvImportSummary: String? = null,
+  val isCsvImporting: Boolean = false,
   val profileName: String = "",
   val isProfileLoaded: Boolean = false,
   val localAvatarPath: String? = null,
@@ -311,11 +337,19 @@ class ExpenseTrackerViewModel(
   private val editIncomeDraftsOverrideFlow = MutableStateFlow<Map<Long, IncomeDraft?>>(emptyMap())
   private val optimisticExpenseFlow = MutableStateFlow(OptimisticExpenseState())
   private val tempOptimisticIdCounter = AtomicLong(-1L)
+  private val cancelledOptimisticTempIds =
+    java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+  private val resolvedOptimisticTempIdToDbId =
+    java.util.concurrent.ConcurrentHashMap<Long, Long>()
   private val selectedPeriodIdFlow = MutableStateFlow<Long?>(null)
   private val isBalanceHiddenSessionFlow = MutableStateFlow<Boolean?>(null)
   private val searchCriteriaFlow = MutableStateFlow(SearchCriteria())
   private val pendingUndoMergeConfirmationFlow =
     MutableStateFlow<UndoClosePeriodResult.NeedsMergeConfirmation?>(null)
+  private val receiptPhotosTotalBytesFlow =
+    MutableStateFlow(appContext?.let { ReceiptPhotoStorage.calculateReceiptPhotosSizeBytes(it) } ?: 0L)
+  private val pendingDriveRestorePromptFlow = MutableStateFlow<DriveRestorePromptState?>(null)
+  private val isCsvImportingFlow = MutableStateFlow(false)
 
   @Volatile private var latestPinHash: String? = null
   @Volatile private var latestLanguage: AppLanguage = AppLanguage.BENGALI
@@ -326,6 +360,7 @@ class ExpenseTrackerViewModel(
     CategoryCatalog.defaultIncomeEntities().map(CategoryCatalog::fromEntity)
   @Volatile private var latestPeriods: List<PeriodEntity> = emptyList()
   @Volatile private var latestSelectedPeriod: PeriodEntity = PeriodAnalyticsEngine.fallbackOpenPeriod()
+  @Volatile private var lastRestoredFromDriveToken: String? = null
   private var suppressNextBackgroundLock = false
   private var hasAttemptedAutoBackupThisSession = false
   private var hasRunDeferredMaintenance = false
@@ -434,26 +469,71 @@ class ExpenseTrackerViewModel(
       )
     }
 
-  private val backupMetaFlow =
+  private val drivePrefsSliceFlow =
     combine(
       preferencesRepository.lastBackupDateIso,
+      preferencesRepository.lastBackupTimestampMs,
       preferencesRepository.googleAccountEmail,
       preferencesRepository.autoBackupFrequency,
+      preferencesRepository.backupIncludePhotos,
+      preferencesRepository.lastAutoBackupError,
+    ) { values ->
+      DrivePrefsSlice(
+        lastBackupDateIso = values[0] as String?,
+        lastBackupTimestampMs = values[1] as Long?,
+        googleAccountEmail = values[2] as String?,
+        autoBackupFrequency = values[3] as AutoBackupFrequency,
+        backupIncludePhotos = values[4] as Boolean,
+        lastAutoBackupError = values[5] as String?,
+      )
+    }
+
+  private val csvAndPhotoMetaFlow =
+    combine(
+      preferencesRepository.lastCsvImportBatchId,
+      preferencesRepository.lastCsvImportSummary,
+      receiptPhotosTotalBytesFlow,
+      pendingDriveRestorePromptFlow,
+      isCsvImportingFlow,
+    ) { batchId, summary, photoBytes, drivePrompt, csvBusy ->
+      CsvAndPhotoMetaSlice(
+        lastCsvImportBatchId = batchId,
+        lastCsvImportSummary = summary,
+        receiptPhotosTotalBytes = photoBytes,
+        pendingDriveRestorePrompt = drivePrompt,
+        isCsvImporting = csvBusy,
+      )
+    }
+
+  private val backupMetaFlow =
+    combine(
+      drivePrefsSliceFlow,
+      csvAndPhotoMetaFlow,
       isDriveBusyFlow,
       repository.observeAllExpenses(),
       repository.observeAllBudgets(),
       pendingRestorePayloadFlow,
     ) { values ->
-      @Suppress("UNCHECKED_CAST") val allExpenses = values[4] as List<ExpenseEntity>
-      @Suppress("UNCHECKED_CAST") val allBudgets = values[5] as List<MonthlyBudgetEntity>
+      val drivePrefs = values[0] as DrivePrefsSlice
+      val csvAndPhoto = values[1] as CsvAndPhotoMetaSlice
+      @Suppress("UNCHECKED_CAST") val allExpenses = values[3] as List<ExpenseEntity>
+      @Suppress("UNCHECKED_CAST") val allBudgets = values[4] as List<MonthlyBudgetEntity>
       BackupSlice(
-        lastBackupDateIso = values[0] as String?,
-        googleAccountEmail = values[1] as String?,
-        autoBackupFrequency = values[2] as AutoBackupFrequency,
-        isDriveBusy = values[3] as Boolean,
+        lastBackupDateIso = drivePrefs.lastBackupDateIso,
+        lastBackupTimestampMs = drivePrefs.lastBackupTimestampMs,
+        googleAccountEmail = drivePrefs.googleAccountEmail,
+        autoBackupFrequency = drivePrefs.autoBackupFrequency,
+        backupIncludePhotos = drivePrefs.backupIncludePhotos,
+        lastAutoBackupError = drivePrefs.lastAutoBackupError,
+        isDriveBusy = values[2] as Boolean,
         allExpenses = allExpenses,
         totalBudgetsCount = allBudgets.size,
-        pendingRestore = values[6] as BackupPayload?,
+        pendingRestore = values[5] as BackupPayload?,
+        receiptPhotosTotalBytes = csvAndPhoto.receiptPhotosTotalBytes,
+        pendingDriveRestorePrompt = csvAndPhoto.pendingDriveRestorePrompt,
+        lastCsvImportBatchId = csvAndPhoto.lastCsvImportBatchId,
+        lastCsvImportSummary = csvAndPhoto.lastCsvImportSummary,
+        isCsvImporting = csvAndPhoto.isCsvImporting,
       )
     }
 
@@ -644,7 +724,21 @@ class ExpenseTrackerViewModel(
       }
       runCatching { preferencesRepository.cleanupLegacyScreenTimePreferences() }
       runCatching { checkSalaryDayReminderIfDue() }
+      runCatching { refreshReceiptPhotosStorageBytes() }
+      runCatching {
+        val ctx = appContext
+        val email = preferencesRepository.googleAccountEmail.first()
+        if (ctx != null && !email.isNullOrBlank()) {
+          val freq = preferencesRepository.autoBackupFrequency.first()
+          DriveAutoBackupScheduler.syncPeriodicSchedule(ctx, freq)
+        }
+      }
     }
+  }
+
+  private fun refreshReceiptPhotosStorageBytes() {
+    val ctx = appContext ?: return
+    receiptPhotosTotalBytesFlow.value = ReceiptPhotoStorage.calculateReceiptPhotosSizeBytes(ctx)
   }
 
   fun refreshTodayIfNeeded() {
@@ -1171,6 +1265,7 @@ class ExpenseTrackerViewModel(
     note: String,
     dateIso: String,
     isNeeded: Boolean,
+    receiptPhotos: List<ReceiptPhotoAttachment> = emptyList(),
   ) {
     saveExpense(
       editingId = editingId,
@@ -1181,6 +1276,7 @@ class ExpenseTrackerViewModel(
       note = note,
       dateIso = dateIso,
       isNeeded = isNeeded,
+      receiptPhotos = receiptPhotos,
     )
   }
 
@@ -1223,6 +1319,7 @@ class ExpenseTrackerViewModel(
     dateIso: String,
     isNeeded: Boolean,
     repeatMonthly: Boolean = false,
+    receiptPhotos: List<ReceiptPhotoAttachment> = emptyList(),
   ) {
     if (!amount.isFinite() || amount <= 0.0) return
     if (editingId == null) {
@@ -1238,6 +1335,8 @@ class ExpenseTrackerViewModel(
     val nowMs = System.currentTimeMillis()
     val tempId = if (editingId == null) tempOptimisticIdCounter.getAndDecrement() else null
     val resolvedCategory = CategoryCatalog.resolveForExpense(0L, categoryKey, latestResolvedCategories)
+    val safePhotos = receiptPhotos.take(ReceiptPhotoStorage.MAX_PHOTOS_PER_EXPENSE)
+    val photosJson = ReceiptPhotoAttachmentCodec.encodeList(safePhotos)
 
     val optimisticEntity =
       ExpenseEntity(
@@ -1252,6 +1351,7 @@ class ExpenseTrackerViewModel(
         yearMonth = yearMonth,
         isNeeded = isNeeded,
         createdAt = nowMs,
+        receiptPhotosJson = photosJson,
       )
 
     // Optimistically reflect change in UI immediately before Room completes IO
@@ -1269,10 +1369,48 @@ class ExpenseTrackerViewModel(
     viewModelScope.launch(safeExceptionHandler) {
       val dbEntity = optimisticEntity.copy(id = editingId ?: 0L)
       var categoryExceededSnackbar = false
+      var cancelledDuringSave = false
       val saveResult =
         withContext(Dispatchers.IO) {
           runCatching {
+            if (tempId != null && tempId in cancelledOptimisticTempIds) {
+              cancelledDuringSave = true
+              if (safePhotos.isNotEmpty()) {
+                ReceiptPhotoStorage.deleteAttachments(safePhotos)
+              }
+              refreshReceiptPhotosStorageBytes()
+              preferencesRepository.clearExpenseDraft()
+              return@runCatching
+            }
+            val previousPhotos =
+              if (editingId != null) repository.getExpenseById(editingId)?.receiptPhotos.orEmpty()
+              else emptyList()
             val savedExpenseId = repository.saveExpense(dbEntity)
+            if (tempId != null && savedExpenseId > 0L) {
+              resolvedOptimisticTempIdToDbId[tempId] = savedExpenseId
+              resolvedOptimisticTempIdToDbId.remove(tempId + 64L)
+              if (tempId in cancelledOptimisticTempIds) {
+                cancelledDuringSave = true
+                if (resolvedOptimisticTempIdToDbId.remove(tempId) != null) {
+                  repository.deleteExpense(dbEntity.copy(id = savedExpenseId))
+                  if (safePhotos.isNotEmpty()) {
+                    ReceiptPhotoStorage.deleteAttachments(safePhotos)
+                  }
+                  refreshReceiptPhotosStorageBytes()
+                }
+                preferencesRepository.clearExpenseDraft()
+                return@runCatching
+              }
+            }
+            val keptKeys = safePhotos.map { it.fileName.ifBlank { it.photoPath } }.toSet()
+            val removedOriginals =
+              previousPhotos.filter { prev ->
+                prev.fileName.ifBlank { prev.photoPath } !in keptKeys
+              }
+            if (removedOriginals.isNotEmpty()) {
+              ReceiptPhotoStorage.deleteAttachments(removedOriginals)
+            }
+            refreshReceiptPhotosStorageBytes()
             if (editingId == null) {
               preferencesRepository.clearExpenseDraft()
               if (repeatMonthly) {
@@ -1385,6 +1523,8 @@ class ExpenseTrackerViewModel(
             }
           }
         }
+      val wasCancelled =
+        cancelledDuringSave || (tempId != null && tempId in cancelledOptimisticTempIds)
       optimisticExpenseFlow.update { current ->
         if (tempId != null) {
           current.copy(pendingAdds = current.pendingAdds.filterNot { it.id == tempId })
@@ -1394,6 +1534,7 @@ class ExpenseTrackerViewModel(
           current
         }
       }
+      if (wasCancelled) return@launch
       if (saveResult.isSuccess) {
         if (categoryExceededSnackbar) {
           _snackbarMessages.tryEmit(
@@ -1619,9 +1760,19 @@ class ExpenseTrackerViewModel(
   fun deleteExpense(expense: ExpenseEntity) {
     editDraftsOverrideFlow.value = editDraftsOverrideFlow.value + (expense.id to null)
     if (expense.id < 0L) {
+      cancelledOptimisticTempIds.add(expense.id)
       optimisticExpenseFlow.update { current ->
         current.copy(pendingAdds = current.pendingAdds.filterNot { it.id == expense.id })
       }
+      val resolvedDbId = resolvedOptimisticTempIdToDbId.remove(expense.id)
+      if (resolvedDbId != null && resolvedDbId > 0L) {
+        deleteExpense(expense.copy(id = resolvedDbId))
+        return
+      }
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "Expense deleted"
+        else "খরচের এন্ট্রি মুছে ফেলা হয়েছে"
+      )
       return
     }
     optimisticExpenseFlow.update { current ->
@@ -1631,8 +1782,14 @@ class ExpenseTrackerViewModel(
       val deleteResult =
         withContext(Dispatchers.IO) {
           runCatching {
+            val attachmentsToRemove =
+              repository.getExpenseById(expense.id)?.receiptPhotos ?: expense.receiptPhotos
             repository.deleteExpense(expense)
             preferencesRepository.clearEditExpenseDraft(expense.id)
+            if (attachmentsToRemove.isNotEmpty()) {
+              ReceiptPhotoStorage.deleteAttachments(attachmentsToRemove)
+            }
+            refreshReceiptPhotosStorageBytes()
           }
         }
       optimisticExpenseFlow.update { current ->
@@ -1898,11 +2055,16 @@ class ExpenseTrackerViewModel(
       withContext(Dispatchers.IO) {
         ctx?.let { context ->
           AvatarStorageHelper.deleteLocalAvatar(context, currentAvatarPath)
+          ReceiptPhotoStorage.clearAllReceiptPhotos(context)
+          DriveAutoBackupScheduler.cancelAll(context)
           existingTasks.forEach { TaskReminderScheduler.cancelTaskReminder(context, it.id) }
         }
       }
       repository.clearAllUserData()
       preferencesRepository.clearAllDataPreferences()
+      receiptPhotosTotalBytesFlow.value = 0L
+      pendingDriveRestorePromptFlow.value = null
+      lastRestoredFromDriveToken = null
       optimisticExpenseFlow.value = OptimisticExpenseState()
       newDraftOverrideFlow.value = null
       editDraftsOverrideFlow.value = emptyMap()
@@ -1978,6 +2140,17 @@ class ExpenseTrackerViewModel(
   fun setAutoBackupFrequency(frequency: AutoBackupFrequency) {
     viewModelScope.launch {
       preferencesRepository.setAutoBackupFrequency(frequency)
+      val ctx = appContext
+      val email = preferencesRepository.googleAccountEmail.first()
+      if (ctx != null && !email.isNullOrBlank()) {
+        DriveAutoBackupScheduler.syncPeriodicSchedule(ctx, frequency)
+      }
+    }
+  }
+
+  fun setBackupIncludePhotos(enabled: Boolean) {
+    viewModelScope.launch {
+      preferencesRepository.setBackupIncludePhotos(enabled)
     }
   }
 
@@ -1990,6 +2163,7 @@ class ExpenseTrackerViewModel(
       val email = preferencesRepository.googleAccountEmail.first() ?: return@launch
       if (email.isBlank()) return@launch
       val frequency = preferencesRepository.autoBackupFrequency.first()
+      appContext?.let { ctx -> DriveAutoBackupScheduler.syncPeriodicSchedule(ctx, frequency) }
       val intervalDays = frequency.intervalDays ?: return@launch
 
       val today = BengaliFormatters.currentDateIso()
@@ -2008,6 +2182,11 @@ class ExpenseTrackerViewModel(
           val hasPeriodSetup = preferencesRepository.hasCompletedPeriodSetup.first()
           val salaryDay = preferencesRepository.expectedSalaryDay.first()
           val startHidden = preferencesRepository.startWithBalanceHidden.first()
+          val includePhotos = preferencesRepository.backupIncludePhotos.first()
+          if (includePhotos) {
+            val allExpenses = withContext(Dispatchers.IO) { repository.getAllExpensesSnapshot() }
+            manager.syncReceiptPhotosToDrive(token, allExpenses).getOrThrow()
+          }
           val json =
             withContext(Dispatchers.IO) {
               repository.exportBackupJson(
@@ -2027,18 +2206,20 @@ class ExpenseTrackerViewModel(
         }
 
       if (result.isSuccess) {
-        preferencesRepository.setLastBackupDateIso(today)
+        preferencesRepository.setLastBackupSuccess(System.currentTimeMillis(), today)
       } else {
-        _toastMessages.tryEmit(
-          if (latestLanguage == AppLanguage.ENGLISH) "Auto backup failed"
-          else "অটো ব্যাকআপ ব্যর্থ হয়েছে"
-        )
+        val silentMsg =
+          if (latestLanguage == AppLanguage.ENGLISH) "Backup failed, check internet"
+          else "ব্যাকআপ হয়নি, ইন্টারনেট দেখুন"
+        preferencesRepository.setLastAutoBackupError(silentMsg)
+        _toastMessages.tryEmit(silentMsg)
       }
     }
   }
 
   fun signInWithGoogle(activityContext: Context) {
     val manager = driveManager ?: return
+    val pkgName = activityContext.packageName ?: appContext?.packageName
     viewModelScope.launch {
       isDriveBusyFlow.value = true
       suppressNextAutoLock()
@@ -2057,11 +2238,9 @@ class ExpenseTrackerViewModel(
               when (outcome) {
                 is DriveAuthOutcome.Ready -> {
                   suppressNextBackgroundLock = false
-                  isDriveBusyFlow.value = false
-                  syncAllActiveRemindersWithCalendarToken(outcome.accessToken)
-                  _snackbarMessages.tryEmit(
-                    if (latestLanguage == AppLanguage.ENGLISH) "Signed in: ${accountInfo.email}"
-                    else "Google যুক্ত হয়েছে: ${accountInfo.email}"
+                  handleSuccessfulDriveSignInAndAuth(
+                    email = accountInfo.email,
+                    token = outcome.accessToken,
                   )
                 }
                 is DriveAuthOutcome.NeedsResolution -> {
@@ -2076,7 +2255,7 @@ class ExpenseTrackerViewModel(
               suppressNextBackgroundLock = false
               isDriveBusyFlow.value = false
               _snackbarMessages.tryEmit(
-                GoogleDriveBackupManager.formatDriveErrorMessage(err, latestLanguage)
+                GoogleDriveBackupManager.formatDriveErrorMessage(err, latestLanguage, pkgName)
               )
             }
         }
@@ -2084,16 +2263,89 @@ class ExpenseTrackerViewModel(
           suppressNextBackgroundLock = false
           isDriveBusyFlow.value = false
           _snackbarMessages.tryEmit(
-            GoogleDriveBackupManager.formatSignInErrorMessage(err, latestLanguage)
+            GoogleDriveBackupManager.formatSignInErrorMessage(err, latestLanguage, pkgName)
           )
         }
     }
+  }
+
+  private suspend fun handleSuccessfulDriveSignInAndAuth(
+    email: String?,
+    token: String,
+  ) {
+    val manager = driveManager ?: run {
+      isDriveBusyFlow.value = false
+      return
+    }
+    val resolvedEmail = email ?: preferencesRepository.googleAccountEmail.first().orEmpty()
+    manager.tryGetSilentCalendarAccessToken().onSuccess { calToken ->
+      syncAllActiveRemindersWithCalendarToken(calToken)
+    }
+
+    val isFreshLocalDb =
+      withContext(Dispatchers.IO) {
+        repository.getAllExpensesSnapshot().isEmpty() &&
+          repository.getAllIncomesSnapshot().isEmpty()
+      }
+    val alreadyPromptedForEmail =
+      resolvedEmail.isNotBlank() &&
+        preferencesRepository.promptedDriveRestoreEmail.first() == resolvedEmail
+    val remoteMeta =
+      if (isFreshLocalDb && !alreadyPromptedForEmail) {
+        manager.getLatestBackupMetadata(token).getOrNull()
+      } else {
+        null
+      }
+
+    isDriveBusyFlow.value = false
+    if (remoteMeta != null && resolvedEmail.isNotBlank()) {
+      preferencesRepository.setPromptedDriveRestoreEmail(resolvedEmail)
+      pendingDriveRestorePromptFlow.value =
+        DriveRestorePromptState(
+          modifiedLabel = formatDriveModifiedLabel(remoteMeta.modifiedTimeIso, latestLanguage),
+          accountEmail = resolvedEmail,
+        )
+    } else {
+      val freq = preferencesRepository.autoBackupFrequency.first()
+      appContext?.let { ctx ->
+        DriveAutoBackupScheduler.syncPeriodicSchedule(ctx, freq)
+        DriveAutoBackupScheduler.enqueueOneTimeAfterSignIn(ctx)
+      }
+      if (resolvedEmail.isNotBlank()) {
+        _snackbarMessages.tryEmit(
+          if (latestLanguage == AppLanguage.ENGLISH) "Signed in: $resolvedEmail"
+          else "Google যুক্ত হয়েছে: $resolvedEmail"
+        )
+      }
+    }
+  }
+
+  fun dismissPendingDriveRestorePrompt() {
+    pendingDriveRestorePromptFlow.value = null
+    viewModelScope.launch {
+      val email = preferencesRepository.googleAccountEmail.first()
+      if (!email.isNullOrBlank()) {
+        val freq = preferencesRepository.autoBackupFrequency.first()
+        appContext?.let { ctx ->
+          DriveAutoBackupScheduler.syncPeriodicSchedule(ctx, freq)
+          DriveAutoBackupScheduler.enqueueOneTimeAfterSignIn(ctx)
+        }
+      }
+    }
+  }
+
+  fun confirmPendingDriveRestorePrompt(activityContext: Context? = null) {
+    pendingDriveRestorePromptFlow.value = null
+    restoreFromGoogleDrive(activityContext)
   }
 
   fun signOutGoogle(activityContext: Context) {
     viewModelScope.launch {
       driveManager?.signOutGoogle(activityContext)
       preferencesRepository.clearGoogleAccount()
+      pendingDriveRestorePromptFlow.value = null
+      lastRestoredFromDriveToken = null
+      appContext?.let { DriveAutoBackupScheduler.cancelAll(it) }
       _snackbarMessages.tryEmit(
         if (latestLanguage == AppLanguage.ENGLISH) "Signed out of Google Drive"
         else "Google অ্যাকাউন্ট থেকে সাইন-আউট হয়েছে"
@@ -2103,6 +2355,7 @@ class ExpenseTrackerViewModel(
 
   fun backupNowToGoogleDrive(activityContext: Context? = null) {
     val manager = driveManager ?: return
+    val pkgName = activityContext?.packageName ?: appContext?.packageName
     viewModelScope.launch {
       isDriveBusyFlow.value = true
       suppressNextAutoLock()
@@ -2114,7 +2367,7 @@ class ExpenseTrackerViewModel(
           when (outcome) {
             is DriveAuthOutcome.Ready -> {
               suppressNextBackgroundLock = false
-              performDriveUploadWithToken(outcome.accessToken)
+              performDriveUploadWithToken(outcome.accessToken, allowSilentRetry = true)
             }
             is DriveAuthOutcome.NeedsResolution -> {
               isDriveBusyFlow.value = false
@@ -2128,7 +2381,7 @@ class ExpenseTrackerViewModel(
           suppressNextBackgroundLock = false
           isDriveBusyFlow.value = false
           _snackbarMessages.tryEmit(
-            GoogleDriveBackupManager.formatDriveErrorMessage(err, latestLanguage)
+            GoogleDriveBackupManager.formatDriveErrorMessage(err, latestLanguage, pkgName)
           )
         }
     }
@@ -2136,6 +2389,7 @@ class ExpenseTrackerViewModel(
 
   fun restoreFromGoogleDrive(activityContext: Context? = null) {
     val manager = driveManager ?: return
+    val pkgName = activityContext?.packageName ?: appContext?.packageName
     viewModelScope.launch {
       isDriveBusyFlow.value = true
       suppressNextAutoLock()
@@ -2147,7 +2401,7 @@ class ExpenseTrackerViewModel(
           when (outcome) {
             is DriveAuthOutcome.Ready -> {
               suppressNextBackgroundLock = false
-              performDriveDownloadWithToken(outcome.accessToken)
+              performDriveDownloadWithToken(outcome.accessToken, allowSilentRetry = true)
             }
             is DriveAuthOutcome.NeedsResolution -> {
               isDriveBusyFlow.value = false
@@ -2161,7 +2415,7 @@ class ExpenseTrackerViewModel(
           suppressNextBackgroundLock = false
           isDriveBusyFlow.value = false
           _snackbarMessages.tryEmit(
-            GoogleDriveBackupManager.formatDriveErrorMessage(err, latestLanguage)
+            GoogleDriveBackupManager.formatDriveErrorMessage(err, latestLanguage, pkgName)
           )
         }
     }
@@ -2174,6 +2428,7 @@ class ExpenseTrackerViewModel(
     activityContext: Context? = null,
   ) {
     val manager = driveManager ?: return
+    val pkgName = activityContext?.packageName ?: appContext?.packageName
     if (resultCode != Activity.RESULT_OK) {
       isDriveBusyFlow.value = false
       _snackbarMessages.tryEmit(
@@ -2190,14 +2445,13 @@ class ExpenseTrackerViewModel(
         .onSuccess { token ->
           when (purpose) {
             PendingDrivePurpose.SIGN_IN_BACKUP -> {
-              syncAllActiveRemindersWithCalendarToken(token)
-              _snackbarMessages.tryEmit(
-                if (latestLanguage == AppLanguage.ENGLISH) "Google connected"
-                else "Google সফলভাবে যুক্ত হয়েছে"
-              )
+              val email = preferencesRepository.googleAccountEmail.first()
+              handleSuccessfulDriveSignInAndAuth(email = email, token = token)
             }
-            PendingDrivePurpose.MANUAL_BACKUP -> performDriveUploadWithToken(token)
-            PendingDrivePurpose.RESTORE -> performDriveDownloadWithToken(token)
+            PendingDrivePurpose.MANUAL_BACKUP ->
+              performDriveUploadWithToken(token, allowSilentRetry = true)
+            PendingDrivePurpose.RESTORE ->
+              performDriveDownloadWithToken(token, allowSilentRetry = true)
             PendingDrivePurpose.CALENDAR_SYNC -> {
               val targetId = pendingCalendarSyncItemId
               pendingCalendarSyncItemId = null
@@ -2214,13 +2468,16 @@ class ExpenseTrackerViewModel(
         .onFailure { err ->
           isDriveBusyFlow.value = false
           _snackbarMessages.tryEmit(
-            GoogleDriveBackupManager.formatDriveErrorMessage(err, latestLanguage)
+            GoogleDriveBackupManager.formatDriveErrorMessage(err, latestLanguage, pkgName)
           )
         }
     }
   }
 
-  private suspend fun performDriveUploadWithToken(token: String) {
+  private suspend fun performDriveUploadWithToken(
+    token: String,
+    allowSilentRetry: Boolean = true,
+  ) {
     val manager = driveManager ?: return
     isDriveBusyFlow.value = true
     val today = BengaliFormatters.currentDateIso()
@@ -2234,6 +2491,11 @@ class ExpenseTrackerViewModel(
         val hasPeriodSetup = preferencesRepository.hasCompletedPeriodSetup.first()
         val salaryDay = preferencesRepository.expectedSalaryDay.first()
         val startHidden = preferencesRepository.startWithBalanceHidden.first()
+        val includePhotos = preferencesRepository.backupIncludePhotos.first()
+        if (includePhotos) {
+          val allExpenses = withContext(Dispatchers.IO) { repository.getAllExpensesSnapshot() }
+          manager.syncReceiptPhotosToDrive(token, allExpenses).getOrThrow()
+        }
         val json =
           withContext(Dispatchers.IO) {
             repository.exportBackupJson(
@@ -2251,48 +2513,116 @@ class ExpenseTrackerViewModel(
           }
         manager.uploadBackupToAppDataFolder(token, json).getOrThrow()
       }
-    isDriveBusyFlow.value = false
+
     if (result.isSuccess) {
-      preferencesRepository.setLastBackupDateIso(today)
+      isDriveBusyFlow.value = false
+      preferencesRepository.setLastBackupSuccess(System.currentTimeMillis(), today)
       _snackbarMessages.tryEmit(
         if (latestLanguage == AppLanguage.ENGLISH) "Backup uploaded to Google Drive"
         else "Google Drive-এ ব্যাকআপ সফল হয়েছে"
       )
-    } else {
-      _snackbarMessages.tryEmit(
-        if (latestLanguage == AppLanguage.ENGLISH) "Google Drive backup failed. Try again."
-        else "Google Drive ব্যাকআপ ব্যর্থ হয়েছে। আবার চেষ্টা করুন।"
-      )
+      return
     }
+
+    val err = result.exceptionOrNull()!!
+    if (err is DriveUnauthorizedException && allowSilentRetry) {
+      val refreshed = manager.tryGetSilentAccessToken()
+      if (refreshed.isSuccess) {
+        performDriveUploadWithToken(refreshed.getOrThrow(), allowSilentRetry = false)
+        return
+      }
+      val authOutcome = manager.authorizeDriveAppData()
+      if (authOutcome.isSuccess && authOutcome.getOrNull() is DriveAuthOutcome.NeedsResolution) {
+        isDriveBusyFlow.value = false
+        val pending = (authOutcome.getOrNull() as DriveAuthOutcome.NeedsResolution).pendingIntent
+        _driveResolutionRequests.tryEmit(
+          PendingDriveAction(pending, PendingDrivePurpose.MANUAL_BACKUP)
+        )
+        return
+      }
+    }
+
+    isDriveBusyFlow.value = false
+    val msg =
+      when {
+        GoogleDriveBackupManager.isNetworkFailure(err) ->
+          if (latestLanguage == AppLanguage.ENGLISH) "Backup failed, check internet"
+          else "ব্যাকআপ হয়নি, ইন্টারনেট দেখুন"
+        err is DriveRateOrQuotaException || err is DriveUnauthorizedException ->
+          GoogleDriveBackupManager.formatDriveErrorMessage(
+            err,
+            latestLanguage,
+            appContext?.packageName,
+          )
+        else ->
+          if (latestLanguage == AppLanguage.ENGLISH) "Google Drive backup failed. Try again."
+          else "ব্যাকআপ হয়নি, ইন্টারনেট দেখুন"
+      }
+    preferencesRepository.setLastAutoBackupError(msg)
+    _snackbarMessages.tryEmit(msg)
   }
 
-  private suspend fun performDriveDownloadWithToken(token: String) {
+  private suspend fun performDriveDownloadWithToken(
+    token: String,
+    allowSilentRetry: Boolean = true,
+  ) {
     val manager = driveManager ?: return
     isDriveBusyFlow.value = true
     val downloadResult = manager.downloadBackupFromAppDataFolder(token)
-    isDriveBusyFlow.value = false
-    downloadResult
-      .onSuccess { rawJson ->
-        val decoded = BackupJsonCodec.decode(rawJson)
-        decoded
-          .onSuccess { payload -> pendingRestorePayloadFlow.value = payload }
-          .onFailure {
-            _snackbarMessages.tryEmit(
-              if (latestLanguage == AppLanguage.ENGLISH) "Drive backup file is corrupted."
-              else "Google Drive ব্যাকআপ ফাইলটি পড়া যায়নি।"
-            )
-          }
+    if (downloadResult.isFailure) {
+      val err = downloadResult.exceptionOrNull()!!
+      if (err is DriveUnauthorizedException && allowSilentRetry) {
+        val refreshed = manager.tryGetSilentAccessToken()
+        if (refreshed.isSuccess) {
+          performDriveDownloadWithToken(refreshed.getOrThrow(), allowSilentRetry = false)
+          return
+        }
+        val authOutcome = manager.authorizeDriveAppData()
+        if (authOutcome.isSuccess && authOutcome.getOrNull() is DriveAuthOutcome.NeedsResolution) {
+          isDriveBusyFlow.value = false
+          val pending = (authOutcome.getOrNull() as DriveAuthOutcome.NeedsResolution).pendingIntent
+          _driveResolutionRequests.tryEmit(
+            PendingDriveAction(pending, PendingDrivePurpose.RESTORE)
+          )
+          return
+        }
       }
-      .onFailure { err ->
-        val msg =
-          if (err is NoSuchElementException) {
+      isDriveBusyFlow.value = false
+      val msg =
+        when {
+          err is NoSuchElementException ->
             if (latestLanguage == AppLanguage.ENGLISH) "No backup found in your Google Drive yet."
             else "আপনার Google Drive-এ এখনও কোনো ব্যাকআপ পাওয়া যায়নি।"
-          } else {
+          GoogleDriveBackupManager.isNetworkFailure(err) ->
+            if (latestLanguage == AppLanguage.ENGLISH) "Backup failed, check internet"
+            else "ব্যাকআপ হয়নি, ইন্টারনেট দেখুন"
+          err is DriveRateOrQuotaException || err is DriveUnauthorizedException ->
+            GoogleDriveBackupManager.formatDriveErrorMessage(
+              err,
+              latestLanguage,
+              appContext?.packageName,
+            )
+          else ->
             if (latestLanguage == AppLanguage.ENGLISH) "Failed to download backup from Google Drive."
             else "Google Drive থেকে ব্যাকআপ ডাউনলোড করা যায়নি।"
-          }
-        _snackbarMessages.tryEmit(msg)
+        }
+      _snackbarMessages.tryEmit(msg)
+      return
+    }
+
+    isDriveBusyFlow.value = false
+    val rawJson = downloadResult.getOrThrow()
+    val decoded = BackupJsonCodec.decode(rawJson)
+    decoded
+      .onSuccess { payload ->
+        lastRestoredFromDriveToken = token
+        pendingRestorePayloadFlow.value = payload
+      }
+      .onFailure {
+        _snackbarMessages.tryEmit(
+          if (latestLanguage == AppLanguage.ENGLISH) "Drive backup file is corrupted."
+          else "Google Drive ব্যাকআপ ফাইলটি পড়া যায়নি।"
+        )
       }
   }
 
@@ -2300,6 +2630,7 @@ class ExpenseTrackerViewModel(
     viewModelScope.launch {
       val today = BengaliFormatters.currentDateIso()
       todayIsoFlow.value = today
+      val includePhotos = preferencesRepository.backupIncludePhotos.first()
       val result =
         withContext(Dispatchers.IO) {
           runCatching {
@@ -2323,15 +2654,24 @@ class ExpenseTrackerViewModel(
                 expectedSalaryDay = salaryDay,
                 startWithBalanceHidden = startHidden,
               )
+            val allExpenses =
+              if (includePhotos) repository.getAllExpensesSnapshot() else emptyList()
             contentResolver.openOutputStream(uri)?.use { out ->
-              out.write(json.toByteArray(Charsets.UTF_8))
-              out.flush()
+              val ctx = appContext
+              if (includePhotos && ctx != null) {
+                ReceiptPhotoStorage.writeBackupZip(ctx, json, allExpenses, out)
+              } else {
+                out.write(json.toByteArray(Charsets.UTF_8))
+                out.flush()
+              }
             } ?: error("Write error")
           }
         }
-      val fileName = BengaliFormatters.backupFileName(today)
+      val fileName =
+        if (includePhotos) "hisab-backup-$today.zip"
+        else BengaliFormatters.backupFileName(today)
       if (result.isSuccess) {
-        preferencesRepository.setLastBackupDateIso(today)
+        preferencesRepository.setLastBackupSuccess(System.currentTimeMillis(), today)
         _snackbarMessages.tryEmit(
           if (latestLanguage == AppLanguage.ENGLISH) "Backup saved ($fileName)"
           else "ব্যাকআপ সফলভাবে সংরক্ষিত হয়েছে ($fileName)"
@@ -2350,19 +2690,25 @@ class ExpenseTrackerViewModel(
       val decoded =
         withContext(Dispatchers.IO) {
           runCatching {
+            val bytes =
+              contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: throw IllegalStateException("Read error")
             val raw =
-              contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
-                it.readText()
-              } ?: throw IllegalStateException("Read error")
+              appContext?.let { ctx ->
+                ReceiptPhotoStorage.extractBackupFromZipOrJson(ctx, bytes).getOrThrow()
+              } ?: bytes.toString(Charsets.UTF_8)
             BackupJsonCodec.decode(raw).getOrThrow()
           }
         }
       decoded
-        .onSuccess { payload -> pendingRestorePayloadFlow.value = payload }
+        .onSuccess { payload ->
+          lastRestoredFromDriveToken = null
+          pendingRestorePayloadFlow.value = payload
+        }
         .onFailure {
           _snackbarMessages.tryEmit(
-            if (latestLanguage == AppLanguage.ENGLISH) "Invalid backup JSON file selected."
-            else "দুঃখিত! সঠিক হিসাব ব্যাকআপ JSON ফাইল নির্বাচন করুন।"
+            if (latestLanguage == AppLanguage.ENGLISH) "Invalid backup JSON or ZIP file selected."
+            else "দুঃখিত! সঠিক হিসাব ব্যাকআপ JSON বা ZIP ফাইল নির্বাচন করুন।"
           )
         }
     }
@@ -2370,21 +2716,50 @@ class ExpenseTrackerViewModel(
 
   fun confirmRestore() {
     val payload = pendingRestorePayloadFlow.value ?: return
+    val driveTokenForPhotos = lastRestoredFromDriveToken
     viewModelScope.launch(safeExceptionHandler) {
-      repository.replaceAllDataFromBackup(payload)
-      preferencesRepository.replaceCustomCategories(payload.customCategories)
+      val reboundPayload =
+        withContext(Dispatchers.IO) {
+          val ctx = appContext
+          val adjustedExpenses =
+            if (ctx != null) {
+              payload.expenses.map { exp ->
+                if (exp.receiptPhotosJson.isBlank()) exp
+                else exp.copy(
+                  receiptPhotosJson =
+                    ReceiptPhotoStorage.rebindAttachmentsToLocalDir(ctx, exp.receiptPhotosJson)
+                )
+              }
+            } else {
+              payload.expenses
+            }
+          val adjustedPayload = payload.copy(expenses = adjustedExpenses)
+          if (driveTokenForPhotos != null && driveManager != null) {
+            runCatching {
+              driveManager.downloadMissingReceiptPhotosFromDrive(
+                driveTokenForPhotos,
+                adjustedPayload.expenses,
+              )
+            }
+          }
+          adjustedPayload
+        }
+      lastRestoredFromDriveToken = null
+      repository.replaceAllDataSafely(reboundPayload)
+      preferencesRepository.replaceCustomCategories(reboundPayload.customCategories)
       preferencesRepository.replaceDraftsFromBackup(
-        payload.expenseDraft,
-        payload.expenseEditDrafts,
-        payload.incomeDraft,
-        payload.incomeEditDrafts,
+        reboundPayload.expenseDraft,
+        reboundPayload.expenseEditDrafts,
+        reboundPayload.incomeDraft,
+        reboundPayload.incomeEditDrafts,
       )
-      newDraftOverrideFlow.value = DraftOverrideSlot.Value(payload.expenseDraft?.takeIf { it.hasAnyUserData() })
-      editDraftsOverrideFlow.value = payload.expenseEditDrafts
+      newDraftOverrideFlow.value =
+        DraftOverrideSlot.Value(reboundPayload.expenseDraft?.takeIf { it.hasAnyUserData() })
+      editDraftsOverrideFlow.value = reboundPayload.expenseEditDrafts
       newIncomeDraftOverrideFlow.value =
-        IncomeDraftOverrideSlot.Value(payload.incomeDraft?.takeIf { it.hasAnyUserData() })
-      editIncomeDraftsOverrideFlow.value = payload.incomeEditDrafts
-      payload.profile?.let { profileData ->
+        IncomeDraftOverrideSlot.Value(reboundPayload.incomeDraft?.takeIf { it.hasAnyUserData() })
+      editIncomeDraftsOverrideFlow.value = reboundPayload.incomeEditDrafts
+      reboundPayload.profile?.let { profileData ->
         val restoredAvatarPath =
           appContext?.let { ctx ->
             withContext(Dispatchers.IO) {
@@ -2393,21 +2768,26 @@ class ExpenseTrackerViewModel(
           }
         preferencesRepository.restoreProfileFromBackup(profileData, restoredAvatarPath)
       }
-      if (payload.hasCompletedPeriodSetup != null) {
-        preferencesRepository.setHasCompletedPeriodSetup(payload.hasCompletedPeriodSetup)
-      } else if (payload.periods.isNotEmpty() || payload.expenses.isNotEmpty() || payload.incomes.isNotEmpty()) {
+      if (reboundPayload.hasCompletedPeriodSetup != null) {
+        preferencesRepository.setHasCompletedPeriodSetup(reboundPayload.hasCompletedPeriodSetup)
+      } else if (
+        reboundPayload.periods.isNotEmpty() ||
+          reboundPayload.expenses.isNotEmpty() ||
+          reboundPayload.incomes.isNotEmpty()
+      ) {
         preferencesRepository.setHasCompletedPeriodSetup(true)
       }
-      if (payload.expectedSalaryDay != null) {
-        preferencesRepository.setExpectedSalaryDay(payload.expectedSalaryDay)
+      if (reboundPayload.expectedSalaryDay != null) {
+        preferencesRepository.setExpectedSalaryDay(reboundPayload.expectedSalaryDay)
       }
-      if (payload.startWithBalanceHidden != null) {
-        preferencesRepository.setStartWithBalanceHidden(payload.startWithBalanceHidden)
-        isBalanceHiddenSessionFlow.value = payload.startWithBalanceHidden
+      if (reboundPayload.startWithBalanceHidden != null) {
+        preferencesRepository.setStartWithBalanceHidden(reboundPayload.startWithBalanceHidden)
+        isBalanceHiddenSessionFlow.value = reboundPayload.startWithBalanceHidden
       }
       selectedPeriodIdFlow.value = null
+      withContext(Dispatchers.IO) { refreshReceiptPhotosStorageBytes() }
       appContext?.let { ctx ->
-        TaskReminderScheduler.rescheduleAllTaskReminders(ctx, payload.todoItems)
+        TaskReminderScheduler.rescheduleAllTaskReminders(ctx, reboundPayload.todoItems)
       }
       pendingRestorePayloadFlow.value = null
       _snackbarMessages.tryEmit(
@@ -2418,7 +2798,89 @@ class ExpenseTrackerViewModel(
   }
 
   fun cancelRestore() {
+    lastRestoredFromDriveToken = null
     pendingRestorePayloadFlow.value = null
+  }
+
+  // ==================== CSV Import Actions ====================
+
+  suspend fun getCsvDuplicateKeysSnapshot(): Set<String> =
+    withContext(Dispatchers.IO) {
+      CsvImporter.buildExistingDuplicateKeys(
+        expenses = repository.getAllExpensesSnapshot(),
+        incomes = repository.getAllIncomesSnapshot(),
+      )
+    }
+
+  fun executeCsvImport(plan: CsvImportPlan, language: AppLanguage) {
+    if (isCsvImportingFlow.value || plan.willImportCount <= 0) return
+    isCsvImportingFlow.value = true
+    viewModelScope.launch(safeExceptionHandler) {
+      val batchId = "csv_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
+      val defaultBudget = preferencesRepository.userProfile.first().defaultMonthlyBudget ?: 0.0
+      val execResult =
+        withContext(Dispatchers.IO) {
+          runCatching {
+            repository.importCsvBatchTransaction(
+              batchId = batchId,
+              expensesToInsert = plan.expensesToInsert,
+              incomesToInsert = plan.incomesToInsert,
+              newCategories = plan.newCategories,
+              defaultFallbackBudget = defaultBudget,
+            )
+          }
+        }
+      isCsvImportingFlow.value = false
+      execResult
+        .onSuccess { res ->
+          val totalInserted = res.expensesInserted + res.incomesInserted
+          val skipped = (plan.totalRows - totalInserted).coerceAtLeast(0)
+          val addedStr = BengaliFormatters.formatInt(totalInserted, language)
+          val skippedStr = BengaliFormatters.formatInt(skipped, language)
+          val summary =
+            if (language == AppLanguage.ENGLISH) "$addedStr added, $skippedStr skipped"
+            else "${addedStr}টি যোগ হয়েছে, ${skippedStr}টি বাদ"
+          preferencesRepository.setLastCsvImportInfo(batchId, summary)
+          _snackbarMessages.tryEmit(summary)
+        }
+        .onFailure {
+          _snackbarMessages.tryEmit(
+            if (language == AppLanguage.ENGLISH) "CSV import failed. Please check the file."
+            else "CSV ইমপোর্ট ব্যর্থ হয়েছে। ফাইলটি আবার দেখুন।"
+          )
+        }
+    }
+  }
+
+  fun undoLastCsvImport() {
+    viewModelScope.launch(safeExceptionHandler) {
+      val batchId = preferencesRepository.lastCsvImportBatchId.first() ?: return@launch
+      val removedCount =
+        withContext(Dispatchers.IO) { repository.undoCsvImportBatchTransaction(batchId) }
+      preferencesRepository.setLastCsvImportInfo(null, null)
+      val countStr = BengaliFormatters.formatInt(removedCount, latestLanguage)
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "Removed $countStr imported entries"
+        else "${countStr}টি ইমপোর্ট করা এন্ট্রি মুছে ফেলা হয়েছে"
+      )
+    }
+  }
+
+  private fun formatDriveModifiedLabel(modifiedIso: String?, language: AppLanguage): String {
+    if (modifiedIso.isNullOrBlank()) {
+      return if (language == AppLanguage.ENGLISH) "Google Drive" else "Google Drive"
+    }
+    return runCatching {
+      val parser = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
+      parser.timeZone = java.util.TimeZone.getTimeZone("UTC")
+      val cleaned = modifiedIso.take(19)
+      val parsed = parser.parse(cleaned) ?: return modifiedIso.take(10)
+      val localDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(parsed)
+      val localTime = SimpleDateFormat("hh:mm a", Locale.US).format(parsed)
+      val formattedDate = BengaliFormatters.formatBengaliDate(localDate, language)
+      val formattedTime = BengaliFormatters.formatDigits(localTime, language)
+      "$formattedDate, $formattedTime"
+    }.getOrElse { BengaliFormatters.formatBengaliDate(modifiedIso.take(10), language) }
   }
 
   private fun matchesSearchQuery(
@@ -3105,13 +3567,21 @@ class ExpenseTrackerViewModel(
       isBiometricEnabled = securitySlice.isBiometricEnabled,
       isAppUnlocked = securitySlice.isAppUnlocked,
       lastBackupDateIso = backupSlice.lastBackupDateIso,
+      lastBackupTimestampMs = backupSlice.lastBackupTimestampMs,
       daysSinceLastBackup = daysSinceBackup,
       googleAccountEmail = backupSlice.googleAccountEmail,
       autoBackupFrequency = backupSlice.autoBackupFrequency,
+      backupIncludePhotos = backupSlice.backupIncludePhotos,
+      lastAutoBackupError = backupSlice.lastAutoBackupError,
+      receiptPhotosTotalBytes = backupSlice.receiptPhotosTotalBytes,
       isDriveBusy = backupSlice.isDriveBusy,
       totalStoredExpensesCount = effectiveAllExpenses.size,
       totalStoredBudgetsCount = backupSlice.totalBudgetsCount,
       pendingRestorePayload = backupSlice.pendingRestore,
+      pendingDriveRestorePrompt = backupSlice.pendingDriveRestorePrompt,
+      lastCsvImportBatchId = backupSlice.lastCsvImportBatchId,
+      lastCsvImportSummary = backupSlice.lastCsvImportSummary,
+      isCsvImporting = backupSlice.isCsvImporting,
       profileName = securitySlice.userProfile.name,
       isProfileLoaded = true,
       localAvatarPath = securitySlice.userProfile.localAvatarPath,
@@ -3188,6 +3658,7 @@ class ExpenseTrackerViewModel(
     yearMonth: String,
     includeExpenseList: Boolean,
     periodIdOverride: Long? = null,
+    includeReceiptPhotos: Boolean = false,
   ) {
     if (_pdfReportState.value is PdfReportUiState.Generating) return
     _pdfReportState.value = PdfReportUiState.Generating
@@ -3394,6 +3865,7 @@ class ExpenseTrackerViewModel(
                   carryOverAmount = targetPeriod?.carryOver ?: 0.0,
                   fileKeyOverride =
                     targetPeriod?.let { "Period_${it.startDate}_${it.endDate ?: "open"}" },
+                  includeReceiptPhotos = includeReceiptPhotos,
                 ),
             )
           }
@@ -3633,7 +4105,7 @@ class ExpenseTrackerViewModel(
       val manager = driveManager ?: return
       val isSignedIn = !preferencesRepository.googleAccountEmail.first().isNullOrBlank()
       if (!isSignedIn) return
-      manager.tryGetSilentAccessToken().onSuccess { token ->
+      manager.tryGetSilentCalendarAccessToken().onSuccess { token ->
         manager.deleteCalendarReminderEvent(token, eventId)
       }
     }
@@ -3674,7 +4146,7 @@ class ExpenseTrackerViewModel(
     if (!isSignedIn || !item.hasReminder || item.isDone) return
 
     manager
-      .authorizeDriveAppData()
+      .authorizeCalendarEvents()
       .onSuccess { outcome ->
         when (outcome) {
           is DriveAuthOutcome.Ready -> {
@@ -3696,7 +4168,7 @@ class ExpenseTrackerViewModel(
     val isSignedIn = !preferencesRepository.googleAccountEmail.first().isNullOrBlank()
     if (!isSignedIn) return
 
-    manager.tryGetSilentAccessToken().onSuccess { token ->
+    manager.tryGetSilentCalendarAccessToken().onSuccess { token ->
       manager.deleteCalendarReminderEvent(token, eventId).onSuccess {
         val latest = repository.getTodoItemById(item.id)
         if (latest != null && latest.calendarEventId == eventId) {
@@ -3739,14 +4211,39 @@ class ExpenseTrackerViewModel(
     val customPieRange: Pair<String, String>?,
   )
 
-  private data class BackupSlice(
+  private data class DrivePrefsSlice(
     val lastBackupDateIso: String?,
+    val lastBackupTimestampMs: Long?,
     val googleAccountEmail: String?,
     val autoBackupFrequency: AutoBackupFrequency,
+    val backupIncludePhotos: Boolean,
+    val lastAutoBackupError: String?,
+  )
+
+  private data class CsvAndPhotoMetaSlice(
+    val lastCsvImportBatchId: String?,
+    val lastCsvImportSummary: String?,
+    val receiptPhotosTotalBytes: Long,
+    val pendingDriveRestorePrompt: DriveRestorePromptState?,
+    val isCsvImporting: Boolean,
+  )
+
+  private data class BackupSlice(
+    val lastBackupDateIso: String?,
+    val lastBackupTimestampMs: Long?,
+    val googleAccountEmail: String?,
+    val autoBackupFrequency: AutoBackupFrequency,
+    val backupIncludePhotos: Boolean,
+    val lastAutoBackupError: String?,
     val isDriveBusy: Boolean,
     val allExpenses: List<ExpenseEntity>,
     val totalBudgetsCount: Int,
     val pendingRestore: BackupPayload?,
+    val receiptPhotosTotalBytes: Long,
+    val pendingDriveRestorePrompt: DriveRestorePromptState?,
+    val lastCsvImportBatchId: String?,
+    val lastCsvImportSummary: String?,
+    val isCsvImporting: Boolean,
   )
 
   private data class SecuritySlice(

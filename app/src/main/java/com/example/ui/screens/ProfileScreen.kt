@@ -107,6 +107,9 @@ import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.viewmodel.ExpenseTrackerUiState
 import com.example.util.BengaliFormatters
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -215,17 +218,26 @@ fun ProfileScreen(
   }
 
   val dateSummary =
-    if (uiState.lastBackupDateIso != null) {
-      val formatted = BengaliFormatters.formatBengaliDate(uiState.lastBackupDateIso, lang)
-      val ago =
-        when (val days = uiState.daysSinceLastBackup ?: 0) {
-          0 -> strings.todayText
-          1 -> strings.oneDayAgoText
-          else -> "${BengaliFormatters.formatInt(days, lang)} ${strings.daysAgoSuffix}"
+    remember(uiState.lastBackupTimestampMs, uiState.lastBackupDateIso, lang, strings) {
+      val ts = uiState.lastBackupTimestampMs
+      when {
+        ts != null && ts > 0L -> {
+          val iso =
+            uiState.lastBackupDateIso
+              ?: SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(ts))
+          val dateText = BengaliFormatters.formatBengaliDate(iso, lang)
+          val rawTime = SimpleDateFormat("hh:mm a", Locale.US).format(Date(ts))
+          val timeText = BengaliFormatters.formatDigits(rawTime, lang)
+          String.format(strings.driveLastBackupFormat, "$dateText, $timeText")
         }
-      "$formatted ($ago)"
-    } else {
-      strings.noBackupYet
+        !uiState.lastBackupDateIso.isNullOrBlank() -> {
+          String.format(
+            strings.driveLastBackupFormat,
+            BengaliFormatters.formatBengaliDate(uiState.lastBackupDateIso, lang),
+          )
+        }
+        else -> strings.driveBackupNotYet
+      }
     }
 
   val isAutoBackupActive =
@@ -690,11 +702,19 @@ fun ProfileScreen(
                 }
 
                 Text(
-                  text = "${strings.lastBackupLabelPrefix} $dateSummary",
+                  text = dateSummary,
                   style = MaterialTheme.typography.bodySmall,
                   fontWeight = FontWeight.Medium,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+
+                if (!uiState.lastAutoBackupError.isNullOrBlank()) {
+                  Text(
+                    text = uiState.lastAutoBackupError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                  )
+                }
 
                 Row(
                   modifier = Modifier.fillMaxWidth(),

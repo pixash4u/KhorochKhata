@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -138,6 +139,34 @@ fun ExpenseRowCard(
                   color = MaterialTheme.colorScheme.onPrimaryContainer,
                   modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                 )
+              }
+            }
+            if (expense.receiptPhotos.isNotEmpty()) {
+              Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                shape = CircleShape,
+                modifier = Modifier.testTag("receipt_photo_badge_${expense.id}"),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Image,
+                    contentDescription = strings.receiptPhotosButton,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(12.dp),
+                  )
+                  if (expense.receiptPhotos.size > 1) {
+                    Text(
+                      text = BengaliFormatters.formatInt(expense.receiptPhotos.size, lang),
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                  }
+                }
               }
             }
           }

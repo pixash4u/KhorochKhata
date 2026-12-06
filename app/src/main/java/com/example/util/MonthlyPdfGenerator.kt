@@ -1,10 +1,13 @@
 package com.example.util
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
@@ -52,6 +55,7 @@ data class MonthlyPdfReportInput(
   val periodLabel: String = "",
   val carryOverAmount: Double = 0.0,
   val fileKeyOverride: String? = null,
+  val includeReceiptPhotos: Boolean = false,
 )
 
 data class YearlyPdfReportInput(
@@ -824,7 +828,115 @@ object MonthlyPdfGenerator {
         }
     }
 
+    // 8. Receipt Photos Appendix (optional)
+    if (input.includeReceiptPhotos) {
+      val photoEntries =
+        input.expenses
+          .sortedWith(compareBy<ExpenseEntity> { it.dateIso }.thenBy { it.createdAt })
+          .flatMap { exp ->
+            exp.receiptPhotos.mapNotNull { att ->
+              val file =
+                ReceiptPhotoStorage.resolveExistingThumbFile(context, att)
+                  ?: ReceiptPhotoStorage.resolveExistingPhotoFile(context, att)
+              if (file != null && file.exists()) Triple(exp, att, file) else null
+            }
+          }
+
+      if (photoEntries.isNotEmpty()) {
+        addDivider()
+        val receiptsTitle =
+          if (lang == AppLanguage.ENGLISH) "Receipt Photos" else "রসিদের ছবি"
+        addSectionHeader(receiptsTitle)
+
+        val colGap = 12f
+        val cardWidth = (CONTENT_WIDTH - colGap) / 2f
+        val imgHeight = 132f
+        val cardHeight = imgHeight + 40f
+
+        photoEntries.chunked(2).forEach { pair ->
+          ensureSpace(cardHeight + 10f)
+          val rowTop = currentPage.cursorY
+          pair.forEachIndexed { colIdx, (exp, _, imgFile) ->
+            val cardLeft = MARGIN_H + colIdx * (cardWidth + colGap)
+            val cardRight = cardLeft + cardWidth
+            val titleText =
+              exp.itemName.ifBlank {
+                CategoryCatalog.resolveForExpense(exp.categoryId, exp.category, input.categories)
+                  .label(lang)
+              }
+            val subText =
+              "${BengaliFormatters.formatBengaliShortDate(exp.dateIso, lang)} · ${
+                BengaliFormatters.formatTaka(exp.amount, language = lang)
+              }"
+            val titleLayout = buildStaticLayout(titleText, bodyBoldPaint, (cardWidth - 14f).toInt())
+            val subLayout = buildStaticLayout(subText, mutedPaint, (cardWidth - 14f).toInt())
+
+            currentPage.drawCommands.add { canvas ->
+              val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_BG_WARM }
+              canvas.drawRoundRect(
+                RectF(cardLeft, rowTop, cardRight, rowTop + cardHeight),
+                8f,
+                8f,
+                cardPaint,
+              )
+              val imgRect =
+                RectF(cardLeft + 6f, rowTop + 6f, cardRight - 6f, rowTop + 6f + imgHeight)
+              val bmp = decodeScaledBitmapForPdf(imgFile, 360)
+              if (bmp != null) {
+                try {
+                  val srcRect = centerCropSrcRect(bmp, imgRect.width(), imgRect.height())
+                  canvas.drawBitmap(bmp, srcRect, imgRect, null)
+                } finally {
+                  bmp.recycle()
+                }
+              }
+              drawLayout(canvas, titleLayout, cardLeft + 7f, rowTop + imgHeight + 10f)
+              drawLayout(
+                canvas,
+                subLayout,
+                cardLeft + 7f,
+                rowTop + imgHeight + 10f + titleLayout.height,
+              )
+            }
+          }
+          currentPage.cursorY += cardHeight + 10f
+        }
+      }
+    }
+
     return pages
+  }
+
+  private fun decodeScaledBitmapForPdf(file: File, maxDim: Int): Bitmap? {
+    return runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        var sample = 1
+        while (bounds.outWidth / sample > maxDim * 2 || bounds.outHeight / sample > maxDim * 2) {
+          sample *= 2
+        }
+        BitmapFactory.decodeFile(
+          file.absolutePath,
+          BitmapFactory.Options().apply { inSampleSize = sample },
+        )
+      }
+      .getOrNull()
+  }
+
+  private fun centerCropSrcRect(bmp: Bitmap, targetW: Float, targetH: Float): Rect {
+    val srcW = bmp.width.toFloat()
+    val srcH = bmp.height.toFloat()
+    val targetRatio = targetW / targetH.coerceAtLeast(1f)
+    val srcRatio = srcW / srcH.coerceAtLeast(1f)
+    return if (srcRatio > targetRatio) {
+      val desiredW = (srcH * targetRatio).toInt().coerceIn(1, bmp.width)
+      val left = ((bmp.width - desiredW) / 2).coerceAtLeast(0)
+      Rect(left, 0, left + desiredW, bmp.height)
+    } else {
+      val desiredH = (srcW / targetRatio).toInt().coerceIn(1, bmp.height)
+      val top = ((bmp.height - desiredH) / 2).coerceAtLeast(0)
+      Rect(0, top, bmp.width, top + desiredH)
+    }
   }
 
   private fun createTextPaint(typeface: Typeface, sizePt: Float, colorInt: Int): TextPaint =

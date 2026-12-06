@@ -68,7 +68,7 @@ import kotlinx.coroutines.withContext
 fun MonthlyPdfDialog(
   initialYearMonth: String,
   pdfState: PdfReportUiState,
-  onGeneratePdf: (yearMonth: String, includeFullList: Boolean) -> Unit,
+  onGeneratePdf: (yearMonth: String, includeFullList: Boolean, includeReceiptPhotos: Boolean) -> Unit,
   onResetState: () -> Unit,
   onSuppressNextAutoLock: () -> Unit,
   onNotifyMessage: (String) -> Unit,
@@ -85,6 +85,7 @@ fun MonthlyPdfDialog(
 
   var selectedMonth by remember(initialYearMonth) { mutableStateOf(initialYearMonth) }
   var includeFullList by remember { mutableStateOf(true) }
+  var includeReceiptPhotos by remember { mutableStateOf(false) }
 
   val readyFile = (pdfState as? PdfReportUiState.Ready)?.result?.file
   val readyFileName = (pdfState as? PdfReportUiState.Ready)?.result?.fileName ?: "KhorochKhata.pdf"
@@ -222,33 +223,56 @@ fun MonthlyPdfDialog(
           color = MaterialTheme.colorScheme.surfaceContainerLow,
           modifier = Modifier.fillMaxWidth(),
         ) {
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Text(
-              text = strings.includeFullExpenseListLabel,
-              style = MaterialTheme.typography.bodyMedium,
-              fontWeight = FontWeight.Medium,
-              modifier = Modifier.weight(1f),
-            )
-            Switch(
-              checked = includeFullList,
-              onCheckedChange = {
-                includeFullList = it
-                if (pdfState !is PdfReportUiState.Idle) onResetState()
-              },
-              enabled = pdfState !is PdfReportUiState.Generating,
-              modifier = Modifier.testTag("pdf_include_list_switch"),
-            )
+          Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Text(
+                text = strings.includeFullExpenseListLabel,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+              )
+              Switch(
+                checked = includeFullList,
+                onCheckedChange = {
+                  includeFullList = it
+                  if (pdfState !is PdfReportUiState.Idle) onResetState()
+                },
+                enabled = pdfState !is PdfReportUiState.Generating,
+                modifier = Modifier.testTag("pdf_include_list_switch"),
+              )
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Text(
+                text = strings.includeReceiptPhotosPdfLabel,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+              )
+              Switch(
+                checked = includeReceiptPhotos,
+                onCheckedChange = {
+                  includeReceiptPhotos = it
+                  if (pdfState !is PdfReportUiState.Idle) onResetState()
+                },
+                enabled = pdfState !is PdfReportUiState.Generating,
+                modifier = Modifier.testTag("pdf_include_receipts_switch"),
+              )
+            }
           }
         }
 
         when (pdfState) {
           is PdfReportUiState.Idle -> {
             Button(
-              onClick = { onGeneratePdf(selectedMonth, includeFullList) },
+              onClick = { onGeneratePdf(selectedMonth, includeFullList, includeReceiptPhotos) },
               modifier = Modifier.fillMaxWidth().height(48.dp).testTag("generate_pdf_button"),
               shape = RoundedCornerShape(14.dp),
             ) {
@@ -278,7 +302,7 @@ fun MonthlyPdfDialog(
               color = MaterialTheme.colorScheme.error,
             )
             Button(
-              onClick = { onGeneratePdf(selectedMonth, includeFullList) },
+              onClick = { onGeneratePdf(selectedMonth, includeFullList, includeReceiptPhotos) },
               modifier = Modifier.fillMaxWidth().height(48.dp).testTag("retry_pdf_button"),
               shape = RoundedCornerShape(14.dp),
             ) {

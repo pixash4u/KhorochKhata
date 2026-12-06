@@ -18,9 +18,12 @@ import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.example.ui.theme.AppLanguage
+import com.example.util.ReceiptPhotoStorage
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
@@ -28,8 +31,15 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.URLEncoder
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
@@ -40,8 +50,26 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+
+object GoogleDriveConfig {
+  const val WEB_CLIENT_ID =
+    "168215351834-i5kf8p0cmbej4ku14m48n5nq59so8u99.apps.googleusercontent.com"
+}
+
+class DriveUnauthorizedException(message: String) : IOException(message)
+
+class DriveRateOrQuotaException(val statusCode: Int, message: String) : IOException(message)
+
+class DriveOfflineException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+data class DriveBackupFileMeta(
+  val fileId: String,
+  val name: String,
+  val modifiedTimeIso: String?,
+)
 
 sealed class DriveAuthOutcome {
   data class Ready(val accessToken: String) : DriveAuthOutcome()
@@ -68,9 +96,14 @@ class GoogleDriveBackupManager(private val context: Context) {
     private const val TAG = "GoogleDriveBackup"
     const val DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata"
     const val CALENDAR_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events"
-    private const val BACKUP_FILE_NAME = "hisab-backup.json"
+    const val BACKUP_FILE_NAME = "backup.json"
+    private const val LEGACY_BACKUP_FILE_NAME = "hisab-backup.json"
+    const val MAX_BACKUP_VERSIONS = 3
+    private const val RECEIPT_PHOTO_PREFIX = "receipt_"
 
     fun resolveWebClientId(context: Context): String {
+      val configured = GoogleDriveConfig.WEB_CLIENT_ID.trim()
+      if (configured.isNotBlank()) return configured
       val fromGoogleServices =
         runCatching { context.getString(R.string.default_web_client_id).trim() }.getOrDefault("")
       if (fromGoogleServices.isNotBlank()) return fromGoogleServices
@@ -78,7 +111,29 @@ class GoogleDriveBackupManager(private val context: Context) {
         .getOrDefault("")
     }
 
-    fun formatSignInErrorMessage(error: Throwable, language: AppLanguage): String {
+    fun isNetworkFailure(error: Throwable): Boolean {
+      var cur: Throwable? = error
+      while (cur != null) {
+        if (
+          cur is DriveOfflineException ||
+            cur is UnknownHostException ||
+            cur is ConnectException ||
+            cur is SocketTimeoutException ||
+            cur is SSLException
+        ) {
+          return true
+        }
+        cur = cur.cause
+      }
+      return false
+    }
+
+    fun formatSignInErrorMessage(
+      error: Throwable,
+      language: AppLanguage,
+      packageName: String? = null,
+    ): String {
+      val resolvedPkg = packageName?.takeIf { it.isNotBlank() } ?: "com.aistudio.khorochkhata.bnxpqr"
       return when (error) {
         is GetCredentialCancellationException -> {
           val msg = error.errorMessage?.toString().orEmpty()
@@ -103,7 +158,13 @@ class GoogleDriveBackupManager(private val context: Context) {
             "ডিভাইসে কোনো Google অ্যাকাউন্ট পাওয়া যায়নি। সেটিংস থেকে Google অ্যাকাউন্ট যোগ করুন।"
           }
         }
-        is GetCredentialProviderConfigurationException,
+        is GetCredentialProviderConfigurationException -> {
+          if (language == AppLanguage.ENGLISH) {
+            "Google setup incomplete (ProviderConfiguration). Register package $resolvedPkg and its SHA-1 in Google Cloud OAuth."
+          } else {
+            "Google সেটআপ অসম্পূর্ণ। প্যাকেজ $resolvedPkg এবং অ্যাপের SHA-1 OAuth কনসোলে যোগ করুন।"
+          }
+        }
         is GetCredentialUnsupportedException -> {
           if (language == AppLanguage.ENGLISH) {
             "Google Play Services Sign-In is not available or needs an update on this device."
@@ -125,35 +186,88 @@ class GoogleDriveBackupManager(private val context: Context) {
             "Google অ্যাকাউন্টের তথ্য পড়া যায়নি। আবার চেষ্টা করুন।"
           }
         }
+        is IllegalArgumentException -> {
+          if (error.message?.contains("Web Client ID", ignoreCase = true) == true) {
+            if (language == AppLanguage.ENGLISH) {
+              "Google setup incomplete: missing Web Client ID for package $resolvedPkg."
+            } else {
+              "Google সেটআপ অসম্পূর্ণ: Web Client ID সেট করা নেই (প্যাকেজ: $resolvedPkg)।"
+            }
+          } else {
+            val detail = error.localizedMessage ?: error::class.java.simpleName
+            if (language == AppLanguage.ENGLISH) "Google sign-in failed: $detail"
+            else "Google সাইন-ইন ব্যর্থ হয়েছে: $detail"
+          }
+        }
         is GetCredentialException -> {
           val detail = error.errorMessage?.toString()?.takeIf { it.isNotBlank() } ?: error.type
-          if (language == AppLanguage.ENGLISH) {
+          if (detail.contains("developer", ignoreCase = true) ||
+            detail.contains("10") ||
+            detail.contains("SHA", ignoreCase = true)
+          ) {
+            if (language == AppLanguage.ENGLISH) {
+              "Google setup incomplete ($detail). Verify package $resolvedPkg and SHA-1."
+            } else {
+              "Google সেটআপ অসম্পূর্ণ ($detail)। প্যাকেজ $resolvedPkg ও SHA-1 যাচাই করুন।"
+            }
+          } else if (language == AppLanguage.ENGLISH) {
             "Google sign-in failed: $detail"
           } else {
             "Google সাইন-ইন ব্যর্থ হয়েছে: $detail"
           }
         }
-        is ApiException -> formatApiException(error, isDrive = false, language = language)
+        is ApiException ->
+          formatApiException(error, isDrive = false, language = language, packageName = resolvedPkg)
         else -> {
-          val detail = error.localizedMessage?.takeIf { it.isNotBlank() } ?: error::class.java.simpleName
-          if (language == AppLanguage.ENGLISH) {
-            "Google sign-in failed: $detail"
+          if (isNetworkFailure(error)) {
+            if (language == AppLanguage.ENGLISH) "No internet connection. Check your network."
+            else "ব্যাকআপ হয়নি, ইন্টারনেট দেখুন"
           } else {
-            "Google সাইন-ইন ব্যর্থ হয়েছে: $detail"
+            val detail = error.localizedMessage?.takeIf { it.isNotBlank() } ?: error::class.java.simpleName
+            if (language == AppLanguage.ENGLISH) {
+              "Google sign-in failed: $detail"
+            } else {
+              "Google সাইন-ইন ব্যর্থ হয়েছে: $detail"
+            }
           }
         }
       }
     }
 
-    fun formatDriveErrorMessage(error: Throwable, language: AppLanguage): String {
+    fun formatDriveErrorMessage(
+      error: Throwable,
+      language: AppLanguage,
+      packageName: String? = null,
+    ): String {
+      val resolvedPkg = packageName?.takeIf { it.isNotBlank() } ?: "com.aistudio.khorochkhata.bnxpqr"
       return when (error) {
-        is ApiException -> formatApiException(error, isDrive = true, language = language)
-        else -> {
-          val detail = error.localizedMessage?.takeIf { it.isNotBlank() } ?: error::class.java.simpleName
+        is DriveUnauthorizedException -> {
           if (language == AppLanguage.ENGLISH) {
-            "Google Drive authorization failed: $detail"
+            "Google Drive authorization expired. Please sign in or authorize again."
           } else {
-            "Google Drive অনুমোদন ব্যর্থ হয়েছে: $detail"
+            "Google Drive অনুমতি মেয়াদোত্তীর্ণ হয়েছে। আবার অনুমতি দিন।"
+          }
+        }
+        is DriveRateOrQuotaException -> {
+          if (language == AppLanguage.ENGLISH) {
+            "Google Drive quota or permission limit reached (HTTP ${error.statusCode})."
+          } else {
+            "Google Drive কোটা বা অনুমতি সীমা পূর্ণ হয়েছে (HTTP ${error.statusCode})।"
+          }
+        }
+        is ApiException ->
+          formatApiException(error, isDrive = true, language = language, packageName = resolvedPkg)
+        else -> {
+          if (isNetworkFailure(error)) {
+            if (language == AppLanguage.ENGLISH) "Backup failed. Check your internet connection."
+            else "ব্যাকআপ হয়নি, ইন্টারনেট দেখুন"
+          } else {
+            val detail = error.localizedMessage?.takeIf { it.isNotBlank() } ?: error::class.java.simpleName
+            if (language == AppLanguage.ENGLISH) {
+              "Google Drive authorization failed: $detail"
+            } else {
+              "Google Drive অনুমোদন ব্যর্থ হয়েছে: $detail"
+            }
           }
         }
       }
@@ -163,9 +277,24 @@ class GoogleDriveBackupManager(private val context: Context) {
       error: ApiException,
       isDrive: Boolean,
       language: AppLanguage,
+      packageName: String,
     ): String {
       val code = error.statusCode
       val codeName = CommonStatusCodes.getStatusCodeString(code)
+      if (code == CommonStatusCodes.DEVELOPER_ERROR || code == 12500) {
+        return if (language == AppLanguage.ENGLISH) {
+          "Google setup incomplete (code $code: $codeName). Register package $packageName and its SHA-1 in Google Cloud OAuth."
+        } else {
+          "Google সেটআপ অসম্পূর্ণ (কোড $code: $codeName)। প্যাকেজ $packageName এবং SHA-1 OAuth কনসোলে যোগ করুন।"
+        }
+      }
+      if (code == CommonStatusCodes.NETWORK_ERROR) {
+        return if (language == AppLanguage.ENGLISH) {
+          "No internet connection (code $code: $codeName)."
+        } else {
+          "ব্যাকআপ হয়নি, ইন্টারনেট দেখুন (কোড $code)।"
+        }
+      }
       return if (language == AppLanguage.ENGLISH) {
         val prefix = if (isDrive) "Google Drive permission failed" else "Google sign-in failed"
         "$prefix (code $code: $codeName)."
@@ -184,6 +313,15 @@ class GoogleDriveBackupManager(private val context: Context) {
       .build()
 
   private val jsonMediaType = "application/json; charset=UTF-8".toMediaType()
+  private val jpegMediaType = "image/jpeg".toMediaType()
+
+  fun isPlayServicesAvailable(): Boolean {
+    return runCatching {
+        GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context) ==
+          ConnectionResult.SUCCESS
+      }
+      .getOrDefault(false)
+  }
 
   suspend fun signInWithGoogle(activityContext: Context): Result<GoogleAccountInfo> {
     return try {
@@ -257,14 +395,20 @@ class GoogleDriveBackupManager(private val context: Context) {
   }
 
   suspend fun authorizeDriveAppData(activityContext: Context = context): Result<DriveAuthOutcome> {
+    return authorizeScopes(activityContext, listOf(Scope(DRIVE_APPDATA_SCOPE)))
+  }
+
+  suspend fun authorizeCalendarEvents(activityContext: Context = context): Result<DriveAuthOutcome> {
+    return authorizeScopes(activityContext, listOf(Scope(CALENDAR_EVENTS_SCOPE)))
+  }
+
+  private suspend fun authorizeScopes(
+    activityContext: Context,
+    scopes: List<Scope>,
+  ): Result<DriveAuthOutcome> {
     return try {
       val host = activityContext.findActivity() ?: context
-      val authRequest =
-        AuthorizationRequest.builder()
-          .setRequestedScopes(
-            listOf(Scope(DRIVE_APPDATA_SCOPE), Scope(CALENDAR_EVENTS_SCOPE))
-          )
-          .build()
+      val authRequest = AuthorizationRequest.builder().setRequestedScopes(scopes).build()
       val authResult = awaitTask(Identity.getAuthorizationClient(host).authorize(authRequest))
       if (authResult.hasResolution()) {
         val intent = authResult.pendingIntent
@@ -280,7 +424,7 @@ class GoogleDriveBackupManager(private val context: Context) {
     } catch (e: CancellationException) {
       throw e
     } catch (e: Throwable) {
-      Log.e(TAG, "authorizeDriveAppData failed: ${e.javaClass.simpleName}: ${e.message}", e)
+      Log.e(TAG, "authorizeScopes failed: ${e.javaClass.simpleName}: ${e.message}", e)
       Result.failure(e)
     }
   }
@@ -302,68 +446,76 @@ class GoogleDriveBackupManager(private val context: Context) {
       when (outcome) {
         is DriveAuthOutcome.Ready -> outcome.accessToken
         is DriveAuthOutcome.NeedsResolution ->
-          throw IllegalStateException("User authorization required")
+          throw DriveUnauthorizedException("User authorization required")
       }
     }
   }
 
+  suspend fun tryGetSilentCalendarAccessToken(): Result<String> {
+    return authorizeCalendarEvents(context).mapCatching { outcome ->
+      when (outcome) {
+        is DriveAuthOutcome.Ready -> outcome.accessToken
+        is DriveAuthOutcome.NeedsResolution ->
+          throw IllegalStateException("User calendar authorization required")
+      }
+    }
+  }
+
+  suspend fun getLatestBackupMetadata(accessToken: String): Result<DriveBackupFileMeta?> =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        findLatestBackupMeta(accessToken)
+      }
+    }
+
   suspend fun uploadBackupToAppDataFolder(accessToken: String, jsonContent: String): Result<Unit> =
     withContext(Dispatchers.IO) {
       runCatching {
-        val existingFileId = findBackupFileId(accessToken)
-        if (existingFileId != null) {
-          val patchRequest =
-            Request.Builder()
-              .url(
-                "https://www.googleapis.com/upload/drive/v3/files/$existingFileId?uploadType=media"
-              )
-              .addHeader("Authorization", "Bearer $accessToken")
-              .patch(jsonContent.toRequestBody(jsonMediaType))
-              .build()
-          httpClient.newCall(patchRequest).execute().use { resp ->
-            if (!resp.isSuccessful) {
-              throw IOException("Drive update failed: HTTP ${resp.code}")
+        val metadataJson =
+          JSONObject()
+            .apply {
+              put("name", BACKUP_FILE_NAME)
+              put("parents", org.json.JSONArray().put("appDataFolder"))
             }
+            .toString()
+
+        val multipartBody =
+          MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addPart(
+              okhttp3.Headers.headersOf(
+                "Content-Disposition",
+                "form-data; name=\"metadata\"",
+              ),
+              metadataJson.toRequestBody(jsonMediaType),
+            )
+            .addPart(
+              okhttp3.Headers.headersOf(
+                "Content-Disposition",
+                "form-data; name=\"file\"",
+              ),
+              jsonContent.toRequestBody(jsonMediaType),
+            )
+            .build()
+
+        val createRequest =
+          Request.Builder()
+            .url("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart")
+            .addHeader("Authorization", "Bearer $accessToken")
+            .post(multipartBody)
+            .build()
+
+        executeDriveCall(createRequest) { resp ->
+          if (!resp.isSuccessful) {
+            throwHttpDriveException("Drive create failed", resp.code)
           }
-        } else {
-          val metadataJson =
-            JSONObject()
-              .apply {
-                put("name", BACKUP_FILE_NAME)
-                put("parents", org.json.JSONArray().put("appDataFolder"))
-              }
-              .toString()
+        }
 
-          val multipartBody =
-            MultipartBody.Builder()
-              .setType(MultipartBody.FORM)
-              .addPart(
-                okhttp3.Headers.headersOf(
-                  "Content-Disposition",
-                  "form-data; name=\"metadata\"",
-                ),
-                metadataJson.toRequestBody(jsonMediaType),
-              )
-              .addPart(
-                okhttp3.Headers.headersOf(
-                  "Content-Disposition",
-                  "form-data; name=\"file\"",
-                ),
-                jsonContent.toRequestBody(jsonMediaType),
-              )
-              .build()
-
-          val createRequest =
-            Request.Builder()
-              .url("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart")
-              .addHeader("Authorization", "Bearer $accessToken")
-              .post(multipartBody)
-              .build()
-
-          httpClient.newCall(createRequest).execute().use { resp ->
-            if (!resp.isSuccessful) {
-              throw IOException("Drive create failed: HTTP ${resp.code}")
-            }
+        // Retain strictly the latest 3 versions of backup.json in appDataFolder
+        val versions = listAppDataFilesByName(accessToken, BACKUP_FILE_NAME, pageSize = 20)
+        if (versions.size > MAX_BACKUP_VERSIONS) {
+          versions.drop(MAX_BACKUP_VERSIONS).forEach { stale ->
+            runCatching { deleteDriveFile(accessToken, stale.fileId) }
           }
         }
       }
@@ -372,27 +524,130 @@ class GoogleDriveBackupManager(private val context: Context) {
   suspend fun downloadBackupFromAppDataFolder(accessToken: String): Result<String> =
     withContext(Dispatchers.IO) {
       runCatching {
-        val fileId =
-          findBackupFileId(accessToken)
+        val latest =
+          findLatestBackupMeta(accessToken)
             ?: throw NoSuchElementException("No backup found in Google Drive")
         val downloadRequest =
           Request.Builder()
-            .url("https://www.googleapis.com/drive/v3/files/$fileId?alt=media")
+            .url("https://www.googleapis.com/drive/v3/files/${latest.fileId}?alt=media")
             .addHeader("Authorization", "Bearer $accessToken")
             .get()
             .build()
-        httpClient.newCall(downloadRequest).execute().use { resp ->
+        executeDriveCall(downloadRequest) { resp ->
           if (!resp.isSuccessful) {
-            throw IOException("Drive download failed: HTTP ${resp.code}")
+            throwHttpDriveException("Drive download failed", resp.code)
           }
           resp.body?.string() ?: throw IOException("Empty backup response")
         }
       }
     }
 
-  private fun findBackupFileId(accessToken: String): String? {
+  suspend fun syncReceiptPhotosToDrive(
+    accessToken: String,
+    expenses: List<ExpenseEntity>,
+  ): Result<Int> =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        val filesToUpload = linkedMapOf<String, File>()
+        expenses.forEach { expense ->
+          expense.receiptPhotos.forEach { attachment ->
+            val photoFile = ReceiptPhotoStorage.resolveExistingPhotoFile(context, attachment)
+            if (photoFile != null && photoFile.exists()) {
+              val safeName = File(attachment.fileName.ifBlank { photoFile.name }).name
+              if (safeName.isNotBlank()) {
+                filesToUpload.putIfAbsent("$RECEIPT_PHOTO_PREFIX$safeName", photoFile)
+              }
+            }
+            val thumbFile = ReceiptPhotoStorage.resolveExistingThumbFile(context, attachment)
+            if (thumbFile != null && thumbFile.exists() && thumbFile != photoFile) {
+              val baseName = File(attachment.fileName.ifBlank { thumbFile.name }).name
+              val thumbName = ReceiptPhotoStorage.thumbFileNameFor(baseName)
+              if (thumbName.isNotBlank()) {
+                filesToUpload.putIfAbsent("$RECEIPT_PHOTO_PREFIX$thumbName", thumbFile)
+              }
+            }
+          }
+        }
+        if (filesToUpload.isEmpty()) return@runCatching 0
+
+        val existingNames = listAllReceiptPhotoNamesMap(accessToken).keys
+        var uploadedCount = 0
+        filesToUpload.forEach { (driveName, localFile) ->
+          if (driveName !in existingNames) {
+            uploadBinaryToAppDataFolder(accessToken, driveName, localFile)
+            uploadedCount++
+          }
+        }
+        uploadedCount
+      }
+    }
+
+  suspend fun downloadMissingReceiptPhotosFromDrive(
+    accessToken: String,
+    expenses: List<ExpenseEntity>,
+  ): Result<Int> =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        val neededNames = linkedSetOf<String>()
+        val targetDir = ReceiptPhotoStorage.receiptPhotosDir(context)
+        expenses.forEach { expense ->
+          expense.receiptPhotos.forEach { attachment ->
+            val safeName = File(attachment.fileName.ifBlank { attachment.photoPath }).name
+            if (safeName.isNotBlank()) {
+              val localPhoto = File(targetDir, safeName)
+              if (!localPhoto.exists() || localPhoto.length() == 0L) {
+                neededNames.add(safeName)
+              }
+              val thumbName = ReceiptPhotoStorage.thumbFileNameFor(safeName)
+              val localThumb = File(targetDir, thumbName)
+              if (!localThumb.exists() || localThumb.length() == 0L) {
+                neededNames.add(thumbName)
+              }
+            }
+          }
+        }
+        if (neededNames.isEmpty()) return@runCatching 0
+
+        val driveMap = listAllReceiptPhotoNamesMap(accessToken)
+        var downloadedCount = 0
+        val downloadedPhotos = mutableListOf<File>()
+        neededNames.forEach { localName ->
+          val fileId = driveMap["$RECEIPT_PHOTO_PREFIX$localName"] ?: return@forEach
+          val destFile = File(targetDir, localName)
+          if (destFile.canonicalPath.startsWith(targetDir.canonicalPath)) {
+            downloadBinaryFile(accessToken, fileId, destFile)
+            downloadedCount++
+            if (!localName.endsWith("_thumb.jpg", ignoreCase = true)) {
+              downloadedPhotos.add(destFile)
+            }
+          }
+        }
+        downloadedPhotos.forEach { photo ->
+          val thumbFile = File(targetDir, ReceiptPhotoStorage.thumbFileNameFor(photo.name))
+          if (!thumbFile.exists()) {
+            ReceiptPhotoStorage.ensureThumbnailForLocalPhoto(context, photo, thumbFile)
+          }
+        }
+        downloadedCount
+      }
+    }
+
+  private fun findLatestBackupMeta(accessToken: String): DriveBackupFileMeta? {
+    val primary = listAppDataFilesByName(accessToken, BACKUP_FILE_NAME, pageSize = 5)
+    if (primary.isNotEmpty()) return primary.first()
+    val legacy = listAppDataFilesByName(accessToken, LEGACY_BACKUP_FILE_NAME, pageSize = 1)
+    return legacy.firstOrNull()
+  }
+
+  private fun listAppDataFilesByName(
+    accessToken: String,
+    fileName: String,
+    pageSize: Int,
+  ): List<DriveBackupFileMeta> {
+    val rawQ = "name='$fileName' and trashed=false"
+    val encodedQ = URLEncoder.encode(rawQ, "UTF-8")
     val queryUrl =
-      "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=name%3D%27$BACKUP_FILE_NAME%27%20and%20trashed%3Dfalse&fields=files(id,name,modifiedTime)&pageSize=1"
+      "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=$encodedQ&orderBy=modifiedTime%20desc&fields=files(id,name,modifiedTime)&pageSize=$pageSize"
     val request =
       Request.Builder()
         .url(queryUrl)
@@ -400,14 +655,158 @@ class GoogleDriveBackupManager(private val context: Context) {
         .get()
         .build()
 
-    httpClient.newCall(request).execute().use { resp ->
+    return executeDriveCall(request) { resp ->
       if (!resp.isSuccessful) {
-        throw IOException("Drive list failed: HTTP ${resp.code}")
+        throwHttpDriveException("Drive list failed", resp.code)
       }
       val bodyStr = resp.body?.string().orEmpty()
-      val files = JSONObject(bodyStr).optJSONArray("files") ?: return null
-      if (files.length() == 0) return null
-      return files.getJSONObject(0).getString("id")
+      val files = JSONObject(bodyStr).optJSONArray("files") ?: return@executeDriveCall emptyList()
+      buildList {
+        for (i in 0 until files.length()) {
+          val obj = files.optJSONObject(i) ?: continue
+          val id = obj.optString("id", "").trim()
+          val name = obj.optString("name", "").trim()
+          val modified =
+            if (obj.isNull("modifiedTime")) null
+            else obj.optString("modifiedTime", "").ifBlank { null }
+          if (id.isNotBlank()) {
+            add(DriveBackupFileMeta(fileId = id, name = name, modifiedTimeIso = modified))
+          }
+        }
+      }
+    }
+  }
+
+  private fun listAllReceiptPhotoNamesMap(accessToken: String): Map<String, String> {
+    val map = linkedMapOf<String, String>()
+    var pageToken: String? = null
+    val encodedQ = URLEncoder.encode("name contains '$RECEIPT_PHOTO_PREFIX' and trashed=false", "UTF-8")
+    do {
+      val tokenPart =
+        if (!pageToken.isNullOrBlank()) "&pageToken=${URLEncoder.encode(pageToken, "UTF-8")}" else ""
+      val url =
+        "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=$encodedQ&fields=nextPageToken,files(id,name)&pageSize=200$tokenPart"
+      val req =
+        Request.Builder()
+          .url(url)
+          .addHeader("Authorization", "Bearer $accessToken")
+          .get()
+          .build()
+      pageToken =
+        executeDriveCall(req) { resp ->
+          if (!resp.isSuccessful) {
+            throwHttpDriveException("Drive photo list failed", resp.code)
+          }
+          val root = JSONObject(resp.body?.string().orEmpty())
+          val arr = root.optJSONArray("files")
+          if (arr != null) {
+            for (i in 0 until arr.length()) {
+              val item = arr.optJSONObject(i) ?: continue
+              val id = item.optString("id", "").trim()
+              val name = item.optString("name", "").trim()
+              if (id.isNotBlank() && name.startsWith(RECEIPT_PHOTO_PREFIX)) {
+                map.putIfAbsent(name, id)
+              }
+            }
+          }
+          if (root.isNull("nextPageToken")) null else root.optString("nextPageToken", "").ifBlank { null }
+        }
+    } while (!pageToken.isNullOrBlank())
+    return map
+  }
+
+  private fun uploadBinaryToAppDataFolder(accessToken: String, driveName: String, file: File) {
+    val metadataJson =
+      JSONObject()
+        .apply {
+          put("name", driveName)
+          put("parents", org.json.JSONArray().put("appDataFolder"))
+        }
+        .toString()
+    val multipartBody =
+      MultipartBody.Builder()
+        .setType(MultipartBody.FORM)
+        .addPart(
+          okhttp3.Headers.headersOf("Content-Disposition", "form-data; name=\"metadata\""),
+          metadataJson.toRequestBody(jsonMediaType),
+        )
+        .addPart(
+          okhttp3.Headers.headersOf("Content-Disposition", "form-data; name=\"file\""),
+          file.asRequestBody(jpegMediaType),
+        )
+        .build()
+    val req =
+      Request.Builder()
+        .url("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart")
+        .addHeader("Authorization", "Bearer $accessToken")
+        .post(multipartBody)
+        .build()
+    executeDriveCall(req) { resp ->
+      if (!resp.isSuccessful) {
+        throwHttpDriveException("Drive photo upload failed", resp.code)
+      }
+    }
+  }
+
+  private fun downloadBinaryFile(accessToken: String, fileId: String, destFile: File) {
+    val req =
+      Request.Builder()
+        .url("https://www.googleapis.com/drive/v3/files/$fileId?alt=media")
+        .addHeader("Authorization", "Bearer $accessToken")
+        .get()
+        .build()
+    executeDriveCall(req) { resp ->
+      if (!resp.isSuccessful) {
+        throwHttpDriveException("Drive photo download failed", resp.code)
+      }
+      val body = resp.body ?: throw IOException("Empty photo response")
+      FileOutputStream(destFile).use { fos ->
+        body.byteStream().use { input -> input.copyTo(fos) }
+        fos.flush()
+      }
+    }
+  }
+
+  private fun deleteDriveFile(accessToken: String, fileId: String) {
+    val req =
+      Request.Builder()
+        .url("https://www.googleapis.com/drive/v3/files/$fileId")
+        .addHeader("Authorization", "Bearer $accessToken")
+        .delete()
+        .build()
+    executeDriveCall(req) { resp ->
+      if (!resp.isSuccessful && resp.code != 404) {
+        throwHttpDriveException("Drive delete failed", resp.code)
+      }
+    }
+  }
+
+  private inline fun <T> executeDriveCall(
+    request: Request,
+    block: (okhttp3.Response) -> T,
+  ): T {
+    try {
+      return httpClient.newCall(request).execute().use(block)
+    } catch (e: DriveUnauthorizedException) {
+      throw e
+    } catch (e: DriveRateOrQuotaException) {
+      throw e
+    } catch (e: UnknownHostException) {
+      throw DriveOfflineException("Offline", e)
+    } catch (e: ConnectException) {
+      throw DriveOfflineException("Connection failed", e)
+    } catch (e: SocketTimeoutException) {
+      throw DriveOfflineException("Connection timeout", e)
+    } catch (e: SSLException) {
+      throw DriveOfflineException("Network error", e)
+    }
+  }
+
+  private fun throwHttpDriveException(action: String, code: Int): Nothing {
+    when (code) {
+      401 -> throw DriveUnauthorizedException("$action: HTTP 401")
+      403, 429 -> throw DriveRateOrQuotaException(code, "$action: HTTP $code")
+      else -> throw IOException("$action: HTTP $code")
     }
   }
 
