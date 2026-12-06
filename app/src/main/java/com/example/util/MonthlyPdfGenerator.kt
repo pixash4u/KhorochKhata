@@ -49,6 +49,16 @@ data class MonthlyPdfReportInput(
   val monthlySavings: Double = monthlyIncomeTotal - monthlyTotal,
   val incomes: List<IncomeEntity> = emptyList(),
   val incomeCategories: List<CategoryItem> = emptyList(),
+  val periodLabel: String = "",
+  val carryOverAmount: Double = 0.0,
+  val fileKeyOverride: String? = null,
+)
+
+data class YearlyPdfReportInput(
+  val generatedDateIso: String,
+  val profileName: String,
+  val language: AppLanguage,
+  val summary: YearlyReportSummary,
 )
 
 data class GeneratedPdfResult(
@@ -105,7 +115,11 @@ object MonthlyPdfGenerator {
       }
 
       val reportsDir = File(context.cacheDir, "reports").apply { mkdirs() }
-      val fileName = "KhorochKhata_${input.yearMonth}.pdf"
+      val safeKey =
+        input.fileKeyOverride
+          ?.replace(Regex("[^A-Za-z0-9_-]"), "_")
+          ?.takeIf { it.isNotBlank() } ?: input.yearMonth
+      val fileName = "KhorochKhata_${safeKey}.pdf"
       val outFile = File(reportsDir, fileName)
       FileOutputStream(outFile).use { fos ->
         doc.writeTo(fos)
@@ -169,7 +183,8 @@ object MonthlyPdfGenerator {
     val normalTypeface = Typeface.create(baseTypeface, Typeface.NORMAL)
 
     val lang = input.language
-    val monthLabel = BengaliFormatters.formatBengaliMonthYear(input.yearMonth, lang)
+    val monthLabel =
+      input.periodLabel.ifBlank { BengaliFormatters.formatBengaliMonthYear(input.yearMonth, lang) }
     val generatedDateLabel = BengaliFormatters.formatBengaliDate(input.generatedDateIso, lang)
     val titlePaint = createTextPaint(boldTypeface, 18f, Color.WHITE)
     val subtitlePaint = createTextPaint(normalTypeface, 10.5f, 0xFFE3F1EC.toInt())
@@ -288,26 +303,30 @@ object MonthlyPdfGenerator {
           BengaliFormatters.formatPercentBengali(0f, lang)
         }
       val pairs =
-        if (lang == AppLanguage.ENGLISH) {
-          listOf(
-            "Monthly Income" to incomeStr,
-            "Total Spent" to totalStr,
-            "Savings" to "$savingsStr ($savingsPctStr)",
-            "Monthly Budget" to budgetStr,
-            "Daily Average" to avgStr,
-            "Total Entries" to entriesStr,
-            "Needed / Not Needed" to "$neededStr / $unneededStr",
-          )
-        } else {
-          listOf(
-            "মাসিক আয়" to incomeStr,
-            "মোট খরচ" to totalStr,
-            "সঞ্চয়" to "$savingsStr ($savingsPctStr)",
-            "মাসিক বাজেট" to budgetStr,
-            "দৈনিক গড়" to avgStr,
-            "মোট এন্ট্রি" to "${entriesStr}টি",
-            "প্রয়োজনীয় / অপ্রয়োজনীয়" to "$neededStr / $unneededStr",
-          )
+        buildList {
+          if (lang == AppLanguage.ENGLISH) {
+            add("Income" to incomeStr)
+            add("Total Spent" to totalStr)
+            add("Savings" to "$savingsStr ($savingsPctStr)")
+            add("Period Budget" to budgetStr)
+            if (input.carryOverAmount > 0.0) {
+              add("Carry-over" to BengaliFormatters.formatTaka(input.carryOverAmount, language = lang))
+            }
+            add("Daily Average" to avgStr)
+            add("Total Entries" to entriesStr)
+            add("Needed / Not Needed" to "$neededStr / $unneededStr")
+          } else {
+            add("মাসিক আয়" to incomeStr)
+            add("মোট খরচ" to totalStr)
+            add("সঞ্চয়" to "$savingsStr ($savingsPctStr)")
+            add("মাসিক বাজেট" to budgetStr)
+            if (input.carryOverAmount > 0.0) {
+              add("আগের মাসের জের" to BengaliFormatters.formatTaka(input.carryOverAmount, language = lang))
+            }
+            add("দৈনিক গড়" to avgStr)
+            add("মোট এন্ট্রি" to "${entriesStr}টি")
+            add("প্রয়োজনীয় / অপ্রয়োজনীয়" to "$neededStr / $unneededStr")
+          }
         }
 
       val rowHeight = 20f
@@ -834,5 +853,240 @@ object MonthlyPdfGenerator {
     canvas.translate(x, y)
     layout.draw(canvas)
     canvas.restore()
+  }
+
+  fun generateYearlyPdf(context: Context, input: YearlyPdfReportInput): GeneratedPdfResult {
+    val pages = buildYearlyPagePlans(context, input)
+    val totalPages = pages.size.coerceAtLeast(1)
+    val lang = input.language
+    val doc = PdfDocument()
+    try {
+      pages.forEachIndexed { idx, plan ->
+        val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, idx + 1).create()
+        val page = doc.startPage(pageInfo)
+        renderPlanToCanvas(
+          context = context,
+          canvas = page.canvas,
+          plan = plan,
+          pageNumber = idx + 1,
+          totalPages = totalPages,
+          language = lang,
+        )
+        doc.finishPage(page)
+      }
+
+      val reportsDir = File(context.cacheDir, "reports").apply { mkdirs() }
+      val fileName = "KhorochKhata_Yearly_${input.generatedDateIso}.pdf"
+      val outFile = File(reportsDir, fileName)
+      FileOutputStream(outFile).use { fos ->
+        doc.writeTo(fos)
+        fos.flush()
+      }
+      return GeneratedPdfResult(
+        file = outFile,
+        fileName = fileName,
+        yearMonth = input.generatedDateIso.take(7),
+        pageCount = totalPages,
+        entryCount = input.summary.periodsCount,
+      )
+    } finally {
+      doc.close()
+    }
+  }
+
+  internal fun buildYearlyPagePlans(
+    context: Context,
+    input: YearlyPdfReportInput,
+  ): List<PageRenderPlan> {
+    val baseTypeface =
+      runCatching { ResourcesCompat.getFont(context, R.font.hind_siliguri) }.getOrNull()
+        ?: Typeface.DEFAULT
+    val boldTypeface = Typeface.create(baseTypeface, Typeface.BOLD)
+    val normalTypeface = Typeface.create(baseTypeface, Typeface.NORMAL)
+
+    val lang = input.language
+    val summary = input.summary
+    val generatedDateLabel = BengaliFormatters.formatBengaliDate(input.generatedDateIso, lang)
+    val titlePaint = createTextPaint(boldTypeface, 18f, Color.WHITE)
+    val subtitlePaint = createTextPaint(normalTypeface, 10.5f, 0xFFE3F1EC.toInt())
+    val sectionTitlePaint = createTextPaint(boldTypeface, 12.5f, COLOR_GREEN)
+    val bodyPaint = createTextPaint(normalTypeface, 10f, COLOR_INK)
+    val bodyBoldPaint = createTextPaint(boldTypeface, 10f, COLOR_INK)
+    val mutedPaint = createTextPaint(normalTypeface, 9f, COLOR_MUTED)
+
+    val pages = mutableListOf<PageRenderPlan>()
+    var currentPage = PageRenderPlan()
+    pages.add(currentPage)
+
+    fun startNewPage(): PageRenderPlan {
+      val next = PageRenderPlan()
+      pages.add(next)
+      currentPage = next
+      return next
+    }
+
+    fun ensureSpace(neededHeight: Float) {
+      if (currentPage.cursorY + neededHeight > MAX_Y) {
+        startNewPage()
+      }
+    }
+
+    fun addSectionHeader(text: String) {
+      ensureSpace(26f)
+      val layout = buildStaticLayout(text, sectionTitlePaint, CONTENT_WIDTH.toInt())
+      val y = currentPage.cursorY
+      currentPage.drawCommands.add { canvas -> drawLayout(canvas, layout, MARGIN_H, y) }
+      currentPage.cursorY += layout.height + 6f
+    }
+
+    // Banner
+    val headerTitle =
+      if (lang == AppLanguage.ENGLISH) "KhorochKhata - Yearly Report"
+      else "খরচখাতা - বার্ষিক রিপোর্ট"
+    val subLine =
+      buildString {
+        if (summary.rangeLabel.isNotBlank()) append(summary.rangeLabel)
+        else append(generatedDateLabel)
+        if (input.profileName.isNotBlank()) {
+          append("  •  ").append(input.profileName.trim())
+        }
+        append("  •  ").append(generatedDateLabel)
+      }
+    val tLayout = buildStaticLayout(headerTitle, titlePaint, (CONTENT_WIDTH - 24f).toInt())
+    val sLayout = buildStaticLayout(subLine, subtitlePaint, (CONTENT_WIDTH - 24f).toInt())
+    val bannerHeight = tLayout.height + sLayout.height + 26f
+    val bannerTop = currentPage.cursorY
+    currentPage.drawCommands.add { canvas ->
+      val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_GREEN }
+      canvas.drawRoundRect(
+        RectF(MARGIN_H, bannerTop, PAGE_WIDTH - MARGIN_H, bannerTop + bannerHeight),
+        12f,
+        12f,
+        bgPaint,
+      )
+      drawLayout(canvas, tLayout, MARGIN_H + 14f, bannerTop + 11f)
+      drawLayout(canvas, sLayout, MARGIN_H + 14f, bannerTop + 15f + tLayout.height)
+    }
+    currentPage.cursorY += bannerHeight + 14f
+
+    // Summary & Averages Box
+    addSectionHeader(if (lang == AppLanguage.ENGLISH) "Yearly Totals & Averages" else "বার্ষিক সারসংক্ষেপ ও গড়")
+    val rows =
+      if (lang == AppLanguage.ENGLISH) {
+        listOf(
+          "Periods Included" to BengaliFormatters.formatInt(summary.periodsCount, lang),
+          "Total Income" to BengaliFormatters.formatTaka(summary.totalIncome, language = lang),
+          "Total Expenses" to BengaliFormatters.formatTaka(summary.totalExpense, language = lang),
+          "Net Savings" to BengaliFormatters.formatTaka(summary.totalSavings, language = lang),
+          "Avg Income / Period" to BengaliFormatters.formatTaka(summary.avgIncomePerPeriod, language = lang),
+          "Avg Expense / Period" to BengaliFormatters.formatTaka(summary.avgExpensePerPeriod, language = lang),
+          "Avg Savings / Period" to BengaliFormatters.formatTaka(summary.avgSavingsPerPeriod, language = lang),
+        )
+      } else {
+        listOf(
+          "মোট মাস (পিরিয়ড)" to "${BengaliFormatters.formatInt(summary.periodsCount, lang)}টি",
+          "মোট আয়" to BengaliFormatters.formatTaka(summary.totalIncome, language = lang),
+          "মোট খরচ" to BengaliFormatters.formatTaka(summary.totalExpense, language = lang),
+          "মোট সঞ্চয়" to BengaliFormatters.formatTaka(summary.totalSavings, language = lang),
+          "মাসিক গড় আয়" to BengaliFormatters.formatTaka(summary.avgIncomePerPeriod, language = lang),
+          "মাসিক গড় খরচ" to BengaliFormatters.formatTaka(summary.avgExpensePerPeriod, language = lang),
+          "মাসিক গড় সঞ্চয়" to BengaliFormatters.formatTaka(summary.avgSavingsPerPeriod, language = lang),
+        )
+      }
+    val rowHeight = 20f
+    val boxHeight = rows.size * rowHeight + 16f
+    ensureSpace(boxHeight + 8f)
+    val boxTop = currentPage.cursorY
+    currentPage.drawCommands.add { canvas ->
+      val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_BG_WARM }
+      canvas.drawRoundRect(
+        RectF(MARGIN_H, boxTop, PAGE_WIDTH - MARGIN_H, boxTop + boxHeight),
+        10f,
+        10f,
+        cardPaint,
+      )
+      rows.forEachIndexed { idx, (k, v) ->
+        val ry = boxTop + 10f + idx * rowHeight
+        val kl = buildStaticLayout(k, mutedPaint, 220)
+        val vl =
+          buildStaticLayout(
+            v,
+            bodyBoldPaint,
+            (CONTENT_WIDTH - 244f).toInt(),
+            Layout.Alignment.ALIGN_OPPOSITE,
+          )
+        drawLayout(canvas, kl, MARGIN_H + 12f, ry)
+        drawLayout(canvas, vl, PAGE_WIDTH - MARGIN_H - 12f - vl.width, ry)
+      }
+    }
+    currentPage.cursorY += boxHeight + 14f
+
+    // Period-by-period Breakdown Table
+    if (summary.periodPoints.isNotEmpty()) {
+      addSectionHeader(
+        if (lang == AppLanguage.ENGLISH) "Period Breakdown (Income / Expense / Savings)"
+        else "প্রতি মাসের আয়, খরচ ও সঞ্চয়"
+      )
+      summary.periodPoints.forEach { pt ->
+        val incStr = BengaliFormatters.formatTaka(pt.income, language = lang)
+        val expStr = BengaliFormatters.formatTaka(pt.expense, language = lang)
+        val savStr = BengaliFormatters.formatTaka(pt.savings, language = lang)
+        val leftLayout = buildStaticLayout(pt.fullLabel, bodyBoldPaint, (CONTENT_WIDTH * 0.40f).toInt())
+        val rightText = "$incStr / $expStr / $savStr"
+        val rightLayout =
+          buildStaticLayout(
+            rightText,
+            bodyPaint,
+            (CONTENT_WIDTH * 0.56f).toInt(),
+            Layout.Alignment.ALIGN_OPPOSITE,
+          )
+        val h = maxOf(leftLayout.height, rightLayout.height) + 8f
+        ensureSpace(h)
+        val ry = currentPage.cursorY
+        currentPage.drawCommands.add { canvas ->
+          drawLayout(canvas, leftLayout, MARGIN_H + 4f, ry + 2f)
+          drawLayout(canvas, rightLayout, PAGE_WIDTH - MARGIN_H - 4f - rightLayout.width, ry + 2f)
+          val divPaint =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+              color = COLOR_DIVIDER
+              strokeWidth = 0.5f
+            }
+          canvas.drawLine(MARGIN_H, ry + h - 1f, PAGE_WIDTH - MARGIN_H, ry + h - 1f, divPaint)
+        }
+        currentPage.cursorY += h
+      }
+      currentPage.cursorY += 12f
+    }
+
+    // Category Share Breakdown
+    if (summary.topCategories.isNotEmpty()) {
+      addSectionHeader(
+        if (lang == AppLanguage.ENGLISH) "Yearly Expense Share by Category"
+        else "ক্যাটাগরি অনুযায়ী বার্ষিক খরচের অংশ"
+      )
+      summary.topCategories.forEach { item ->
+        ensureSpace(20f)
+        val ry = currentPage.cursorY
+        val pctStr = BengaliFormatters.formatPercentBengali(item.sharePercent, lang)
+        val amtStr = "${BengaliFormatters.formatTaka(item.totalAmount, language = lang)} ($pctStr)"
+        currentPage.drawCommands.add { canvas ->
+          val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = item.colorHex.toInt() }
+          canvas.drawCircle(MARGIN_H + 6f, ry + 7f, 4f, dotPaint)
+          val nl = buildStaticLayout(item.categoryName, bodyPaint, (CONTENT_WIDTH * 0.54f).toInt())
+          val al =
+            buildStaticLayout(
+              amtStr,
+              bodyBoldPaint,
+              (CONTENT_WIDTH * 0.40f).toInt(),
+              Layout.Alignment.ALIGN_OPPOSITE,
+            )
+          drawLayout(canvas, nl, MARGIN_H + 16f, ry)
+          drawLayout(canvas, al, PAGE_WIDTH - MARGIN_H - al.width, ry)
+        }
+        currentPage.cursorY += 18f
+      }
+    }
+
+    return pages
   }
 }

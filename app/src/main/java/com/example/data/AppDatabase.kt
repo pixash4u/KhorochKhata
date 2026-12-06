@@ -17,8 +17,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
       CategoryEntity::class,
       IncomeEntity::class,
       RecurringRuleEntity::class,
+      PeriodEntity::class,
     ],
-  version = 13,
+  version = 14,
   exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -35,6 +36,8 @@ abstract class AppDatabase : RoomDatabase() {
   abstract fun incomeDao(): IncomeDao
 
   abstract fun recurringRuleDao(): RecurringRuleDao
+
+  abstract fun periodDao(): PeriodDao
 
   companion object {
     @Volatile private var INSTANCE: AppDatabase? = null
@@ -550,6 +553,26 @@ abstract class AppDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_13_14 =
+      object : Migration(13, 14) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `periods` (
+              `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+              `startDate` TEXT NOT NULL,
+              `endDate` TEXT,
+              `budget` REAL NOT NULL,
+              `carryOver` REAL NOT NULL,
+              `closedAt` INTEGER
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_periods_startDate` ON `periods` (`startDate`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_periods_endDate` ON `periods` (`endDate`)")
+        }
+      }
+
     private fun seedDefaultExpenseCategoriesV12(db: SupportSQLiteDatabase) {
       CategoryCatalog.defaultEntities().forEach { cat ->
         db.execSQL(
@@ -619,6 +642,7 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_10_11,
                 MIGRATION_11_12,
                 MIGRATION_12_13,
+                MIGRATION_13_14,
               )
               .addCallback(
                 object : RoomDatabase.Callback() {

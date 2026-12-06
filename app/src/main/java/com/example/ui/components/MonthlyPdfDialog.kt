@@ -73,6 +73,10 @@ fun MonthlyPdfDialog(
   onSuppressNextAutoLock: () -> Unit,
   onNotifyMessage: (String) -> Unit,
   onDismiss: () -> Unit,
+  periodLabel: String? = null,
+  onShiftPeriod: ((Int) -> Unit)? = null,
+  canPrevPeriod: Boolean = true,
+  canNextPeriod: Boolean = true,
 ) {
   val strings = LocalAppStrings.current
   val lang = LocalAppLanguage.current
@@ -166,10 +170,14 @@ fun MonthlyPdfDialog(
           ) {
             IconButton(
               onClick = {
-                selectedMonth = BengaliFormatters.shiftYearMonth(selectedMonth, -1)
+                if (onShiftPeriod != null) {
+                  onShiftPeriod(-1)
+                } else {
+                  selectedMonth = BengaliFormatters.shiftYearMonth(selectedMonth, -1)
+                }
                 if (pdfState !is PdfReportUiState.Idle) onResetState()
               },
-              enabled = pdfState !is PdfReportUiState.Generating,
+              enabled = pdfState !is PdfReportUiState.Generating && (onShiftPeriod == null || canPrevPeriod),
               modifier = Modifier.minimumInteractiveComponentSize().testTag("pdf_prev_month"),
             ) {
               Icon(
@@ -178,16 +186,26 @@ fun MonthlyPdfDialog(
               )
             }
             Text(
-              text = BengaliFormatters.formatBengaliMonthYear(selectedMonth, lang),
+              text =
+                periodLabel?.takeIf { it.isNotBlank() }
+                  ?: BengaliFormatters.formatBengaliMonthYear(selectedMonth, lang),
               style = MaterialTheme.typography.titleMedium,
               fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
+              textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
             IconButton(
               onClick = {
-                selectedMonth = BengaliFormatters.shiftYearMonth(selectedMonth, 1)
+                if (onShiftPeriod != null) {
+                  onShiftPeriod(1)
+                } else {
+                  selectedMonth = BengaliFormatters.shiftYearMonth(selectedMonth, 1)
+                }
                 if (pdfState !is PdfReportUiState.Idle) onResetState()
               },
-              enabled = pdfState !is PdfReportUiState.Generating,
+              enabled = pdfState !is PdfReportUiState.Generating && (onShiftPeriod == null || canNextPeriod),
               modifier = Modifier.minimumInteractiveComponentSize().testTag("pdf_next_month"),
             ) {
               Icon(
@@ -371,6 +389,227 @@ fun MonthlyPdfDialog(
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
               )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(strings.saveToDownloadsButton, fontWeight = FontWeight.SemiBold)
+            }
+          }
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+          TextButton(
+            onClick = {
+              onResetState()
+              onDismiss()
+            }
+          ) {
+            Text(strings.closeSheetCd)
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun YearlyPdfDialog(
+  pdfState: PdfReportUiState,
+  onRetry: () -> Unit,
+  onResetState: () -> Unit,
+  onSuppressNextAutoLock: () -> Unit,
+  onNotifyMessage: (String) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val strings = LocalAppStrings.current
+  val lang = LocalAppLanguage.current
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+
+  val readyFile = (pdfState as? PdfReportUiState.Ready)?.result?.file
+  val legacyCreateDocLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri: Uri? ->
+      val sourceFile = readyFile
+      if (uri != null && sourceFile != null && sourceFile.exists()) {
+        scope.launch {
+          val ok =
+            withContext(Dispatchers.IO) {
+              runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                  sourceFile.inputStream().use { input -> input.copyTo(out) }
+                  out.flush()
+                } ?: error("Output stream null")
+              }.isSuccess
+            }
+          onNotifyMessage(if (ok) strings.pdfSavedToDownloadsMsg else strings.pdfSaveFailedError)
+        }
+      }
+    }
+
+  Dialog(
+    onDismissRequest = {
+      onResetState()
+      onDismiss()
+    }
+  ) {
+    Surface(
+      shape = RoundedCornerShape(24.dp),
+      color = MaterialTheme.colorScheme.surface,
+      tonalElevation = 4.dp,
+      modifier = Modifier.fillMaxWidth().testTag("yearly_pdf_dialog"),
+    ) {
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.PictureAsPdf,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+              text = strings.yearlyPdfButton,
+              style = MaterialTheme.typography.titleLarge,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+          IconButton(
+            onClick = {
+              onResetState()
+              onDismiss()
+            },
+            modifier = Modifier.minimumInteractiveComponentSize(),
+          ) {
+            Icon(imageVector = Icons.Rounded.Close, contentDescription = strings.closeSheetCd)
+          }
+        }
+
+        when (pdfState) {
+          is PdfReportUiState.Idle,
+          is PdfReportUiState.Generating -> {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.Center,
+            ) {
+              CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
+              Spacer(modifier = Modifier.width(12.dp))
+              Text(text = strings.generatingPdfLabel, style = MaterialTheme.typography.bodyMedium)
+            }
+          }
+
+          is PdfReportUiState.Error -> {
+            Text(
+              text = pdfState.message,
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.error,
+            )
+            Button(
+              onClick = onRetry,
+              modifier = Modifier.fillMaxWidth().height(48.dp),
+              shape = RoundedCornerShape(14.dp),
+            ) {
+              Text(strings.generatePdfButton)
+            }
+          }
+
+          is PdfReportUiState.Ready -> {
+            val result = pdfState.result
+            Surface(
+              shape = RoundedCornerShape(16.dp),
+              color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.CheckCircle,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = strings.pdfReadyTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                  )
+                  Text(
+                    text = "${result.fileName} · ${BengaliFormatters.formatInt(result.pageCount, lang)}p",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
+            }
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              FilledTonalButton(
+                onClick = {
+                  onSuppressNextAutoLock()
+                  shareGeneratedPdf(context, result.file, strings.yearlyPdfButton)
+                },
+                modifier = Modifier.weight(1f).height(48.dp).testTag("yearly_pdf_share_button"),
+                shape = RoundedCornerShape(12.dp),
+              ) {
+                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(strings.sharePdfButton, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
+
+              OutlinedButton(
+                onClick = {
+                  onSuppressNextAutoLock()
+                  val opened = openGeneratedPdf(context, result.file)
+                  if (!opened) onNotifyMessage(strings.pdfNoViewerError)
+                },
+                modifier = Modifier.weight(1f).height(48.dp).testTag("yearly_pdf_open_button"),
+                shape = RoundedCornerShape(12.dp),
+              ) {
+                Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(strings.openPdfButton, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
+            }
+
+            Button(
+              onClick = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                  scope.launch {
+                    val saved =
+                      withContext(Dispatchers.IO) {
+                        savePdfToDownloadsMediaStore(context, result.file, result.fileName)
+                      }
+                    onNotifyMessage(
+                      if (saved) strings.pdfSavedToDownloadsMsg else strings.pdfSaveFailedError
+                    )
+                  }
+                } else {
+                  onSuppressNextAutoLock()
+                  legacyCreateDocLauncher.launch(result.fileName)
+                }
+              },
+              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("yearly_pdf_download_button"),
+              shape = RoundedCornerShape(12.dp),
+            ) {
+              Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(modifier = Modifier.width(6.dp))
               Text(strings.saveToDownloadsButton, fontWeight = FontWeight.SemiBold)
             }

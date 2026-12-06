@@ -18,6 +18,7 @@ class MainActivity : FragmentActivity() {
   private val requestedRouteState = mutableStateOf<String?>(null)
   private val requestedTaskIdState = mutableStateOf<Long?>(null)
   private val requestedEditExpenseIdState = mutableStateOf<Long?>(null)
+  private val requestedClosePeriodSheetState = mutableStateOf(false)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -27,6 +28,8 @@ class MainActivity : FragmentActivity() {
       intent?.getLongExtra(EXTRA_OPEN_TASK_ID, -1L)?.takeIf { it > 0L }
     requestedEditExpenseIdState.value =
       intent?.getLongExtra(EXTRA_OPEN_EDIT_EXPENSE_ID, -1L)?.takeIf { it > 0L }
+    requestedClosePeriodSheetState.value =
+      intent?.getBooleanExtra(EXTRA_OPEN_CLOSE_PERIOD_SHEET, false) == true
 
     val database = AppDatabase.getInstance(applicationContext)
     val repository = ExpenseRepository(database)
@@ -52,6 +55,8 @@ class MainActivity : FragmentActivity() {
         onConsumeRequestedTaskId = { requestedTaskIdState.value = null },
         requestedEditExpenseId = requestedEditExpenseIdState.value,
         onConsumeRequestedEditExpenseId = { requestedEditExpenseIdState.value = null },
+        requestedClosePeriodSheet = requestedClosePeriodSheetState.value,
+        onConsumeRequestedClosePeriodSheet = { requestedClosePeriodSheetState.value = false },
       )
     }
   }
@@ -68,11 +73,15 @@ class MainActivity : FragmentActivity() {
     intent.getLongExtra(EXTRA_OPEN_EDIT_EXPENSE_ID, -1L).takeIf { it > 0L }?.let { expId ->
       requestedEditExpenseIdState.value = expId
     }
+    if (intent.getBooleanExtra(EXTRA_OPEN_CLOSE_PERIOD_SHEET, false)) {
+      requestedClosePeriodSheetState.value = true
+    }
   }
 
   companion object {
     const val EXTRA_OPEN_ROUTE = "open_route"
     const val EXTRA_OPEN_TASK_ID = "open_task_id"
     const val EXTRA_OPEN_EDIT_EXPENSE_ID = "open_edit_expense_id"
+    const val EXTRA_OPEN_CLOSE_PERIOD_SHEET = "open_close_period_sheet"
   }
 }

@@ -2070,6 +2070,7 @@ fun BudgetSetDialog(
   currentLimit: Double?,
   onDismiss: () -> Unit,
   onSave: (Double) -> Unit,
+  titleOverride: String? = null,
 ) {
   val strings = LocalAppStrings.current
   val lang = LocalAppLanguage.current
@@ -2099,7 +2100,8 @@ fun BudgetSetDialog(
     title = {
       Text(
         text =
-          "${BengaliFormatters.formatBengaliMonthYear(yearMonth, lang)}${strings.budgetDialogTitleSuffix}",
+          if (!titleOverride.isNullOrBlank()) "$titleOverride${strings.budgetDialogTitleSuffix}"
+          else "${BengaliFormatters.formatBengaliMonthYear(yearMonth, lang)}${strings.budgetDialogTitleSuffix}",
         style = MaterialTheme.typography.titleLarge,
       )
     },

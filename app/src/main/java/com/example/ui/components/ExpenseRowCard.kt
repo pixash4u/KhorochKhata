@@ -50,6 +50,7 @@ fun ExpenseRowCard(
   modifier: Modifier = Modifier,
   asGroupedRow: Boolean = false,
   showDivider: Boolean = false,
+  hideBalance: Boolean = false,
 ) {
   val category =
     CategoryCatalog.resolveForExpense(expense.categoryId, expense.category, categories)
@@ -162,7 +163,7 @@ fun ExpenseRowCard(
 
         Column(horizontalAlignment = Alignment.End) {
           Text(
-            text = BengaliFormatters.formatTaka(expense.amount, language = lang),
+            text = BengaliFormatters.formatTakaMasked(expense.amount, hideBalance, language = lang),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,

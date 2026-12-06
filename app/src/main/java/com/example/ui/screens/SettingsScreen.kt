@@ -37,9 +37,13 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.EventAvailable
+import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
@@ -49,6 +53,8 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Undo
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -87,6 +93,7 @@ import com.example.data.AutoBackupFrequency
 import com.example.data.BackupPayload
 import com.example.ui.components.CategoryManagerSheet
 import com.example.ui.components.NotificationSettingsCard
+import com.example.ui.components.SalaryDayPickerDialog
 import com.example.ui.theme.AppLanguage
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalAppStrings
@@ -153,6 +160,11 @@ fun SettingsScreen(
     isIncome: Boolean,
   ) -> Unit)? = null,
   onUpdateCategoryBudget: (categoryId: Long, monthlyBudget: Double?) -> Unit = { _, _ -> },
+  onOpenClosePeriodSheet: () -> Unit = {},
+  onReopenLastClosedPeriod: () -> Unit = {},
+  onSetExpectedSalaryDay: (Int?) -> Unit = {},
+  onOpenPeriodHistory: () -> Unit = {},
+  onSetStartWithBalanceHidden: (Boolean) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -163,6 +175,7 @@ fun SettingsScreen(
   var activePinDialogMode by remember { mutableStateOf<PinDialogMode?>(null) }
   var showCategoryManagerSheet by remember { mutableStateOf(false) }
   var activeInfoSheetType by remember { mutableStateOf<SettingsInfoSheetType?>(null) }
+  var showSalaryDayDialog by remember { mutableStateOf(false) }
 
   val biometricAvailable = remember(context) { isDeviceBiometricAvailable(context) }
 
@@ -413,6 +426,87 @@ fun SettingsScreen(
         }
       }
 
+      // ==================== SECTION 1B: মাস (Salary-Cycle Period) ====================
+      item(key = "section_period") {
+        val hasClosedPeriods = uiState.allPeriods.any { !it.isOpen }
+        val salaryDayLabel =
+          uiState.expectedSalaryDay?.let { day ->
+            String.format(strings.expectedSalaryDayFormat, BengaliFormatters.formatInt(day, lang))
+          } ?: strings.expectedSalaryDayNotSet
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          SettingsSectionLabel(text = strings.sectionPeriodTitle)
+
+          Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth().testTag("settings_period_card"),
+          ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.DateRange,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(22.dp),
+                )
+                Text(
+                  text = uiState.activePeriodLabel.ifBlank {
+                    BengaliFormatters.formatBengaliMonthYear(uiState.selectedYearMonth, lang)
+                  },
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  modifier = Modifier.weight(1f),
+                )
+              }
+
+              SettingsRowDivider()
+
+              SettingsChevronRow(
+                icon = Icons.Rounded.EventAvailable,
+                title = strings.closePeriodButton,
+                onClick = onOpenClosePeriodSheet,
+                modifier = Modifier.testTag("settings_close_period_row"),
+              )
+
+              if (hasClosedPeriods) {
+                SettingsRowDivider()
+                SettingsChevronRow(
+                  icon = Icons.Rounded.Undo,
+                  title = strings.reopenLastPeriodButton,
+                  onClick = onReopenLastClosedPeriod,
+                  modifier = Modifier.testTag("settings_reopen_period_row"),
+                )
+              }
+
+              SettingsRowDivider()
+
+              SettingsChevronRow(
+                icon = Icons.Rounded.EventRepeat,
+                title = strings.expectedSalaryDayTitle,
+                badgeText = salaryDayLabel,
+                onClick = { showSalaryDayDialog = true },
+                modifier = Modifier.testTag("settings_salary_day_row"),
+              )
+
+              SettingsRowDivider()
+
+              SettingsChevronRow(
+                icon = Icons.Rounded.History,
+                title = strings.periodHistoryTitle,
+                badgeText = BengaliFormatters.formatInt(uiState.allPeriods.size, lang),
+                onClick = onOpenPeriodHistory,
+                modifier = Modifier.testTag("settings_period_history_row"),
+              )
+            }
+          }
+        }
+      }
+
       // ==================== SECTION 2: নিরাপত্তা (Security) ====================
       item(key = "section_security") {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -581,6 +675,39 @@ fun SettingsScreen(
                   enabled = uiState.isPinLockEnabled && biometricAvailable,
                   onCheckedChange = onSetBiometricEnabled,
                   modifier = Modifier.testTag("biometric_toggle_switch"),
+                )
+              }
+
+              SettingsRowDivider()
+
+              // Start with balance hidden toggle
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(12.dp),
+                  modifier = Modifier.weight(1f),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.VisibilityOff,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp),
+                  )
+                  Text(
+                    text = strings.startWithBalanceHiddenTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                }
+                Switch(
+                  checked = uiState.startWithBalanceHidden,
+                  onCheckedChange = onSetStartWithBalanceHidden,
+                  modifier = Modifier.testTag("settings_start_hide_balance_switch"),
                 )
               }
             }
@@ -865,6 +992,11 @@ fun SettingsScreen(
                     count = uiState.todoItems.size,
                     modifier = Modifier.weight(1f),
                   )
+                  BackupCountChip(
+                    label = strings.countPeriods,
+                    count = uiState.allPeriods.size,
+                    modifier = Modifier.weight(1f),
+                  )
                 }
 
                 Row(
@@ -977,6 +1109,17 @@ fun SettingsScreen(
       categoryIncomeCounts = uiState.categoryIncomeCounts,
       onSaveCategoryWithType = onSaveCategoryWithType,
       onUpdateCategoryBudget = onUpdateCategoryBudget,
+    )
+  }
+
+  if (showSalaryDayDialog) {
+    SalaryDayPickerDialog(
+      currentDay = uiState.expectedSalaryDay,
+      onDismiss = { showSalaryDayDialog = false },
+      onSelectDay = { day ->
+        onSetExpectedSalaryDay(day)
+        showSalaryDayDialog = false
+      },
     )
   }
 
@@ -1166,6 +1309,7 @@ fun RestoreConfirmDialog(
   val shopCount = BengaliFormatters.formatInt(payload.shoppingItems.size, lang)
   val budgetCount = BengaliFormatters.formatInt(payload.monthlyBudgets.size, lang)
   val todoCount = BengaliFormatters.formatInt(payload.todoItems.size, lang)
+  val periodCount = BengaliFormatters.formatInt(payload.periods.size, lang)
   val backupDateLine =
     if (payload.exportedDateIso.isNotBlank()) {
       "\n${strings.restoreBackupDatePrefix} ${BengaliFormatters.formatBengaliDate(payload.exportedDateIso, lang)}"
@@ -1182,7 +1326,7 @@ fun RestoreConfirmDialog(
     text = {
       Text(
         text =
-          "${strings.restoreConfirmBodyIntro}$backupDateLine\n\n• ${strings.countExpenses}: $expCount\n• ${strings.countIncomes}: $incCount\n• ${strings.countRecurringRules}: $recCount\n• ${strings.countShopping}: $shopCount\n• ${strings.countBudgets}: $budgetCount\n• ${strings.countTodos}: $todoCount\n\n${strings.restoreConfirmQuestion}",
+          "${strings.restoreConfirmBodyIntro}$backupDateLine\n\n• ${strings.countExpenses}: $expCount\n• ${strings.countIncomes}: $incCount\n• ${strings.countRecurringRules}: $recCount\n• ${strings.countShopping}: $shopCount\n• ${strings.countBudgets}: $budgetCount\n• ${strings.countTodos}: $todoCount\n• ${strings.countPeriods}: $periodCount\n\n${strings.restoreConfirmQuestion}",
         style = MaterialTheme.typography.bodyMedium,
       )
     },

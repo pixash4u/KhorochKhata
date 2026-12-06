@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.data.ExpenseEntity
+import com.example.data.PeriodEntity
 import com.example.data.RecurringRuleEntity
 import com.example.data.ReminderRepeat
 import com.example.data.TodoItemEntity
@@ -508,6 +509,9 @@ object ReminderNotificationHelper {
     }
   }
 
+  fun notificationIdForSalaryCloseReminder(periodId: Long): Int =
+    260_000 + (abs(periodId) % 10_000L).toInt()
+
   fun showCategoryBudgetAlertNotification(
     context: Context,
     categoryName: String,
@@ -517,6 +521,7 @@ object ReminderNotificationHelper {
     yearMonth: String,
     categoryId: Long,
     language: AppLanguage,
+    periodLabel: String = "",
   ) {
     if (!areNotificationsEnabled(context)) return
     ensureChannel(context, language)
@@ -540,6 +545,8 @@ object ReminderNotificationHelper {
 
     val spentStr = BengaliFormatters.formatTaka(spent, language = language)
     val budgetStr = BengaliFormatters.formatTaka(budget, language = language)
+    val displayPeriod =
+      periodLabel.ifBlank { BengaliFormatters.formatBengaliMonthYear(yearMonth, language) }
     val is100 = thresholdPercent >= 100
     val title =
       if (language == AppLanguage.ENGLISH) {
@@ -550,9 +557,9 @@ object ReminderNotificationHelper {
       }
     val body =
       if (language == AppLanguage.ENGLISH) {
-        "Spent $spentStr of $budgetStr (${BengaliFormatters.formatBengaliMonthYear(yearMonth, language)})"
+        "Spent $spentStr of $budgetStr ($displayPeriod)"
       } else {
-        "$budgetStr এর মধ্যে $spentStr খরচ হয়েছে (${BengaliFormatters.formatBengaliMonthYear(yearMonth, language)})"
+        "$budgetStr এর মধ্যে $spentStr খরচ হয়েছে ($displayPeriod)"
       }
     val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
 
@@ -569,6 +576,69 @@ object ReminderNotificationHelper {
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
         .setAutoCancel(true)
         .setContentIntent(pendingIntent)
+        .build()
+
+    runCatching {
+      NotificationManagerCompat.from(context).notify(notifId, notification)
+    }
+  }
+
+  fun showSalaryDayClosePeriodNotification(
+    context: Context,
+    openPeriod: PeriodEntity,
+    language: AppLanguage,
+  ) {
+    if (!areNotificationsEnabled(context)) return
+    ensureChannel(context, language)
+
+    val notifId = notificationIdForSalaryCloseReminder(openPeriod.id)
+    val closeIntent =
+      Intent(context, MainActivity::class.java).apply {
+        flags =
+          Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP
+        putExtra(MainActivity.EXTRA_OPEN_ROUTE, "report")
+        putExtra(MainActivity.EXTRA_OPEN_CLOSE_PERIOD_SHEET, true)
+      }
+    val pendingIntent =
+      PendingIntent.getActivity(
+        context,
+        270_000 + (abs(openPeriod.id) % 10_000L).toInt(),
+        closeIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+
+    val title =
+      if (language == AppLanguage.ENGLISH) "Did you get your salary today?"
+      else "আজ কি বেতন পেলেন? মাস শেষ করুন"
+    val rangeText =
+      PeriodAnalyticsEngine.formatPeriodRangeLabel(
+        startIso = openPeriod.startDate,
+        endIso = openPeriod.endDate,
+        language = language,
+      )
+    val body =
+      if (language == AppLanguage.ENGLISH) "Close period: $rangeText"
+      else "চলমান মাস: $rangeText"
+    val actionLabel =
+      if (language == AppLanguage.ENGLISH) "Close Month" else "মাস শেষ করুন"
+    val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+    val notification =
+      NotificationCompat.Builder(context, CHANNEL_REMINDERS_ID)
+        .setSmallIcon(R.mipmap.ic_launcher)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setCategory(NotificationCompat.CATEGORY_REMINDER)
+        .setDefaults(NotificationCompat.DEFAULT_ALL)
+        .setSound(defaultSoundUri)
+        .setVibrate(REMINDER_VIBRATION_PATTERN)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .setAutoCancel(true)
+        .setContentIntent(pendingIntent)
+        .addAction(0, actionLabel, pendingIntent)
         .build()
 
     runCatching {

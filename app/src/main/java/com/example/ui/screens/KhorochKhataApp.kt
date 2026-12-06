@@ -35,9 +35,12 @@ import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.PieChart
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material.icons.rounded.TaskAlt
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -93,13 +96,16 @@ import com.example.data.ExpenseEntity
 import com.example.data.IncomeEntity
 import com.example.data.ShoppingItemEntity
 import com.example.ui.components.BudgetSetDialog
+import com.example.ui.components.ClosePeriodSheet
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.ExpenseEntrySheet
+import com.example.ui.components.FirstPeriodSetupDialog
 import com.example.ui.components.MonthlyPdfDialog
 import com.example.ui.components.NotificationPermissionDialog
 import com.example.ui.components.NotificationPermissionRationaleDialog
 import com.example.ui.components.ProfileAvatar
 import com.example.ui.components.ShoppingItemDialog
+import com.example.ui.components.UndoCloseMergeDialog
 import com.example.ui.components.WelcomeNamePromptDialog
 import com.example.ui.theme.KhorochKhataTheme
 import com.example.ui.theme.LocalAppLanguage
@@ -120,6 +126,9 @@ const val ROUTE_REPORT = "report"
 const val ROUTE_SETTINGS = "settings"
 const val ROUTE_PROFILE = "profile"
 const val ROUTE_RECURRING = "recurring"
+const val ROUTE_SEARCH = "search"
+const val ROUTE_PERIOD_HISTORY = "period_history"
+const val ROUTE_YEARLY_REPORT = "yearly_report"
 
 private data class NavDestinationItem(
   val route: String,
@@ -172,9 +181,12 @@ fun KhorochKhataApp(
   onConsumeRequestedTaskId: () -> Unit = {},
   requestedEditExpenseId: Long? = null,
   onConsumeRequestedEditExpenseId: () -> Unit = {},
+  requestedClosePeriodSheet: Boolean = false,
+  onConsumeRequestedClosePeriodSheet: () -> Unit = {},
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val pdfReportState by viewModel.pdfReportState.collectAsStateWithLifecycle()
+  val yearlyPdfReportState by viewModel.yearlyPdfReportState.collectAsStateWithLifecycle()
   val systemDark = isSystemInDarkTheme()
   val isDark = uiState.isDarkModePreference ?: systemDark
   val lifecycleOwner = LocalLifecycleOwner.current
@@ -270,6 +282,7 @@ fun KhorochKhataApp(
 
     var showBudgetDialog by rememberSaveable { mutableStateOf(false) }
     var showPdfDialog by rememberSaveable { mutableStateOf(false) }
+    var showClosePeriodSheet by rememberSaveable { mutableStateOf(false) }
 
     var pendingDrivePurpose by remember { mutableStateOf<PendingDrivePurpose?>(null) }
     val driveAuthResolutionLauncher =
@@ -413,6 +426,18 @@ fun KhorochKhataApp(
       }
     }
 
+    LaunchedEffect(
+      requestedClosePeriodSheet,
+      uiState.isSecurityInitialized,
+      uiState.isAppUnlocked,
+    ) {
+      if (requestedClosePeriodSheet && uiState.isSecurityInitialized && uiState.isAppUnlocked) {
+        navigateToTab(ROUTE_REPORT)
+        showClosePeriodSheet = true
+        onConsumeRequestedClosePeriodSheet()
+      }
+    }
+
     val navLabelForRoute: (String) -> String = { route ->
       when (route) {
         ROUTE_HOME -> strings.navHome
@@ -429,7 +454,12 @@ fun KhorochKhataApp(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
       val useNavigationRail = maxWidth >= 600.dp
-      val isFullScreenProfile = currentRoute == ROUTE_PROFILE || currentRoute == ROUTE_RECURRING
+      val isFullScreenProfile =
+        currentRoute == ROUTE_PROFILE ||
+          currentRoute == ROUTE_RECURRING ||
+          currentRoute == ROUTE_SEARCH ||
+          currentRoute == ROUTE_PERIOD_HISTORY ||
+          currentRoute == ROUTE_YEARLY_REPORT
 
       Row(modifier = Modifier.fillMaxSize()) {
         if (useNavigationRail && !isFullScreenProfile) {
@@ -515,6 +545,33 @@ fun KhorochKhataApp(
                     titleContentColor = MaterialTheme.colorScheme.onBackground,
                   ),
                 actions = {
+                  IconButton(
+                    onClick = {
+                      navController.navigate(ROUTE_SEARCH) { launchSingleTop = true }
+                    },
+                    modifier =
+                      Modifier.minimumInteractiveComponentSize().testTag("top_bar_search_button"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Search,
+                      contentDescription = strings.searchIconCd,
+                      tint = MaterialTheme.colorScheme.onBackground,
+                    )
+                  }
+                  IconButton(
+                    onClick = viewModel::toggleBalanceHidden,
+                    modifier =
+                      Modifier.minimumInteractiveComponentSize()
+                        .testTag("top_bar_hide_balance_button"),
+                  ) {
+                    Icon(
+                      imageVector =
+                        if (uiState.isBalanceHidden) Icons.Rounded.VisibilityOff
+                        else Icons.Rounded.Visibility,
+                      contentDescription = strings.hideBalanceCd,
+                      tint = MaterialTheme.colorScheme.onBackground,
+                    )
+                  }
                   IconButton(
                     onClick = {
                       navController.navigate(ROUTE_PROFILE) { launchSingleTop = true }
@@ -647,7 +704,7 @@ fun KhorochKhataApp(
               HomeScreen(
                 uiState = uiState,
                 onToggleShowAllMonth = viewModel::setHomeShowAllMonth,
-                onShiftMonth = viewModel::shiftSelectedMonth,
+                onShiftMonth = viewModel::shiftSelectedPeriod,
                 onSelectCategoryFilter = viewModel::setCategoryFilterKey,
                 onSearchQueryChange = viewModel::setSearchQuery,
                 onQuickAddExpense = {
@@ -661,7 +718,12 @@ fun KhorochKhataApp(
                   showExpenseSheet = true
                 },
                 onDeleteExpense = { exp -> pendingDeleteExpense = exp },
-                onSetOrEditBudget = { showBudgetDialog = true },
+                onSetOrEditBudget = {
+                  if (uiState.activeOpenPeriod.id > 0L) {
+                    viewModel.selectPeriodById(uiState.activeOpenPeriod.id)
+                  }
+                  showBudgetDialog = true
+                },
               )
             }
             composable(ROUTE_SHOPPING) {
@@ -696,7 +758,7 @@ fun KhorochKhataApp(
             composable(ROUTE_REPORT) {
               MonthlyReportScreen(
                 uiState = uiState,
-                onShiftMonth = viewModel::shiftSelectedMonth,
+                onShiftMonth = viewModel::shiftSelectedPeriod,
                 onSetOrEditBudget = { showBudgetDialog = true },
                 onSelectPieRange = viewModel::setPieChartDateRange,
                 onSelectCustomPieRange = viewModel::setPieChartCustomDateRange,
@@ -711,6 +773,16 @@ fun KhorochKhataApp(
                   showExpenseSheet = true
                 },
                 onDeleteIncome = { inc -> pendingDeleteIncome = inc },
+                onOpenClosePeriodSheet = { showClosePeriodSheet = true },
+                onOpenPeriodHistory = {
+                  navController.navigate(ROUTE_PERIOD_HISTORY) { launchSingleTop = true }
+                },
+                onOpenYearlyReport = {
+                  navController.navigate(ROUTE_YEARLY_REPORT) { launchSingleTop = true }
+                },
+                onOpenSearch = {
+                  navController.navigate(ROUTE_SEARCH) { launchSingleTop = true }
+                },
               )
             }
             composable(ROUTE_SETTINGS) {
@@ -769,6 +841,58 @@ fun KhorochKhataApp(
                   )
                 },
                 onUpdateCategoryBudget = viewModel::updateCategoryBudget,
+                onOpenClosePeriodSheet = { showClosePeriodSheet = true },
+                onReopenLastClosedPeriod = { viewModel.undoReopenLastPeriod(mergeConfirmed = false) },
+                onSetExpectedSalaryDay = viewModel::setExpectedSalaryDay,
+                onOpenPeriodHistory = {
+                  navController.navigate(ROUTE_PERIOD_HISTORY) { launchSingleTop = true }
+                },
+                onSetStartWithBalanceHidden = viewModel::setStartWithBalanceHidden,
+              )
+            }
+            composable(ROUTE_SEARCH) {
+              SearchFilterScreen(
+                uiState = uiState,
+                onNavigateBack = { navController.popBackStack() },
+                onUpdateCriteria = viewModel::updateSearchCriteria,
+                onResetCriteria = viewModel::resetSearchCriteria,
+                onToggleBalanceHidden = viewModel::toggleBalanceHidden,
+                onEditExpense = { exp ->
+                  editingIncome = null
+                  editingExpense = exp
+                  showExpenseSheet = true
+                },
+                onEditIncome = { inc ->
+                  editingExpense = null
+                  editingIncome = inc
+                  showExpenseSheet = true
+                },
+              )
+            }
+            composable(ROUTE_PERIOD_HISTORY) {
+              PeriodHistoryScreen(
+                uiState = uiState,
+                onNavigateBack = { navController.popBackStack() },
+                onSelectPeriod = { periodId ->
+                  viewModel.selectPeriodById(periodId)
+                  navController.popBackStack()
+                  navigateToTab(ROUTE_REPORT)
+                },
+                onUpdatePeriodBoundaries = viewModel::updatePeriodBoundaries,
+                onReopenLastPeriod = { viewModel.undoReopenLastPeriod(mergeConfirmed = false) },
+                onToggleBalanceHidden = viewModel::toggleBalanceHidden,
+              )
+            }
+            composable(ROUTE_YEARLY_REPORT) {
+              YearlyReportScreen(
+                uiState = uiState,
+                yearlyPdfState = yearlyPdfReportState,
+                onNavigateBack = { navController.popBackStack() },
+                onToggleBalanceHidden = viewModel::toggleBalanceHidden,
+                onGenerateYearlyPdf = { viewModel.generateYearlyPdfReport(context) },
+                onResetYearlyPdfState = viewModel::resetYearlyPdfReportState,
+                onSuppressNextAutoLock = viewModel::suppressNextAutoLock,
+                onNotifyMessage = viewModel::notifySnackbarMessage,
               )
             }
             composable(ROUTE_RECURRING) {
@@ -922,6 +1046,7 @@ fun KhorochKhataApp(
         BudgetSetDialog(
           yearMonth = uiState.selectedYearMonth,
           currentLimit = uiState.monthlyBudget?.limitAmount,
+          titleOverride = uiState.selectedPeriodLabel.ifBlank { null },
           onDismiss = { showBudgetDialog = false },
           onSave = { limit ->
             viewModel.setMonthlyBudget(limit)
@@ -934,13 +1059,47 @@ fun KhorochKhataApp(
         MonthlyPdfDialog(
           initialYearMonth = uiState.selectedYearMonth,
           pdfState = pdfReportState,
+          periodLabel = uiState.selectedPeriodLabel.ifBlank { null },
+          onShiftPeriod = viewModel::shiftSelectedPeriod,
+          canPrevPeriod = uiState.canSelectPrevPeriod,
+          canNextPeriod = uiState.canSelectNextPeriod,
           onGeneratePdf = { ym, includeList ->
-            viewModel.generateMonthlyPdfReport(context, ym, includeList)
+            viewModel.generateMonthlyPdfReport(
+              context = context,
+              yearMonth = ym,
+              includeExpenseList = includeList,
+              periodIdOverride = uiState.selectedPeriod.id,
+            )
           },
           onResetState = viewModel::resetPdfReportState,
           onSuppressNextAutoLock = viewModel::suppressNextAutoLock,
           onNotifyMessage = viewModel::notifySnackbarMessage,
           onDismiss = { showPdfDialog = false },
+        )
+      }
+
+      if (showClosePeriodSheet) {
+        val openMetrics =
+          uiState.periodMetricsList.firstOrNull { it.period.id == uiState.activeOpenPeriod.id }
+        ClosePeriodSheet(
+          openPeriod = uiState.activeOpenPeriod,
+          metrics = openMetrics,
+          defaultBudget = uiState.defaultMonthlyBudget,
+          todayIso = uiState.todayIso,
+          hideBalance = uiState.isBalanceHidden,
+          onDismiss = { showClosePeriodSheet = false },
+          onConfirmClose = { closingDateIso, nextBudget, carryOver ->
+            viewModel.closeCurrentPeriod(closingDateIso, nextBudget, carryOver)
+            showClosePeriodSheet = false
+          },
+        )
+      }
+
+      uiState.pendingUndoMergeConfirmation?.let { info ->
+        UndoCloseMergeDialog(
+          info = info,
+          onDismiss = viewModel::dismissUndoMergeConfirmation,
+          onConfirmMerge = { viewModel.undoReopenLastPeriod(mergeConfirmed = true) },
         )
       }
 
@@ -995,6 +1154,12 @@ fun KhorochKhataApp(
           onConfirmName = { enteredName ->
             viewModel.saveProfileName(enteredName, showConfirmation = false)
           }
+        )
+      } else if (uiState.isProfileLoaded && uiState.profileName.isNotBlank() && uiState.needsFirstPeriodSetup) {
+        FirstPeriodSetupDialog(
+          defaultBudget = uiState.defaultMonthlyBudget,
+          todayIso = uiState.todayIso,
+          onConfirm = viewModel::completeInitialPeriodSetup,
         )
       }
 

@@ -95,11 +95,12 @@ fun HomeScreen(
   val keyboardController = LocalSoftwareKeyboardController.current
 
   val displayedExpenses =
-    if (uiState.homeShowAllMonth) uiState.filteredMonthlyExpenses else uiState.filteredTodayExpenses
+    if (uiState.homeShowAllMonth) uiState.filteredHomePeriodExpenses else uiState.filteredTodayExpenses
+  val hideBalance = uiState.isBalanceHidden
   var visibleCount by
     rememberSaveable(
       uiState.homeShowAllMonth,
-      uiState.selectedYearMonth,
+      uiState.activeOpenPeriod.id,
       uiState.selectedCategoryFilterKey,
       uiState.searchQuery,
     ) {
@@ -120,36 +121,26 @@ fun HomeScreen(
           modifier = Modifier.fillMaxWidth(),
           verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+          val periodBudgetAmount = uiState.homePeriodBudget
           HomeBudgetRingCard(
             todayTotal = uiState.todayTotal,
-            monthlyTotal = uiState.monthlyTotal,
-            budget = uiState.monthlyBudget,
-            progressRatio = uiState.budgetProgressRatio,
-            isWarning80 = uiState.isBudgetWarning80,
-            isExceeded = uiState.isBudgetExceeded,
+            periodTotal = uiState.homePeriodTotal,
+            budgetAmount = periodBudgetAmount,
+            progressRatio = uiState.homePeriodBudgetRatio,
+            isWarning80 = uiState.homePeriodBudgetWarning80,
+            isExceeded = uiState.homePeriodBudgetExceeded,
+            hideBalance = hideBalance,
             onSetOrEditBudget = onSetOrEditBudget,
           )
 
-          val budgetLimit = uiState.monthlyBudget?.limitAmount
-          if (budgetLimit != null && budgetLimit > 0.0) {
-            val remaining = (budgetLimit - uiState.monthlyTotal).coerceAtLeast(0.0)
-            val daysLeft =
-              BengaliFormatters.remainingDaysInMonth(uiState.selectedYearMonth, uiState.todayIso)
-            val budgetStr = BengaliFormatters.formatTaka(budgetLimit, language = lang)
+          if (periodBudgetAmount > 0.0) {
             val mutedLine =
-              if (daysLeft > 0) {
-                val dailyAllowance = remaining / daysLeft.toDouble()
-                val daysStr = BengaliFormatters.formatInt(daysLeft, lang)
-                val dailyStr = BengaliFormatters.formatTaka(dailyAllowance, language = lang)
-                if (lang == AppLanguage.ENGLISH) {
-                  "Monthly budget $budgetStr · $dailyStr/day for $daysStr days left"
-                } else {
-                  "মাসের বাজেট $budgetStr · আর $daysStr দিনে দিনে $dailyStr করে চলবে"
+              uiState.homePaceResult?.formattedHint
+                ?: run {
+                  val budgetStr =
+                    BengaliFormatters.formatTakaMasked(periodBudgetAmount, hideBalance, language = lang)
+                  if (lang == AppLanguage.ENGLISH) "Budget $budgetStr" else "মাসের বাজেট $budgetStr"
                 }
-              } else {
-                if (lang == AppLanguage.ENGLISH) "Monthly budget $budgetStr"
-                else "মাসের বাজেট $budgetStr"
-              }
 
             Text(
               text = mutedLine,
@@ -158,7 +149,7 @@ fun HomeScreen(
               modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("home_budget_muted_line"),
             )
 
-            if (uiState.monthlyTotal > budgetLimit) {
+            if (uiState.homePeriodTotal > periodBudgetAmount) {
               Text(
                 text = strings.homeMonthlyBudgetExceededWarning,
                 style = MaterialTheme.typography.labelMedium,
@@ -169,10 +160,12 @@ fun HomeScreen(
             }
           }
 
-          val incomeStr = BengaliFormatters.formatTaka(uiState.monthlyIncomeTotal, language = lang)
-          val savingsStr = BengaliFormatters.formatTaka(uiState.monthlySavings, language = lang)
+          val incomeStr =
+            BengaliFormatters.formatTakaMasked(uiState.homePeriodIncomeTotal, hideBalance, language = lang)
+          val savingsStr =
+            BengaliFormatters.formatTakaMasked(uiState.homePeriodSavings, hideBalance, language = lang)
           val fullSavingsLine = String.format(strings.homeIncomeSavingsFormat, incomeStr, savingsStr)
-          val isNegativeSavings = uiState.monthlySavings < 0.0
+          val isNegativeSavings = uiState.homePeriodSavings < 0.0 && !hideBalance
           val errorColor = MaterialTheme.colorScheme.error
           val annotatedSavingsLine = buildAnnotatedString {
             append(fullSavingsLine)
@@ -196,7 +189,7 @@ fun HomeScreen(
         }
       }
 
-      // 2. Segmented Switch ("আজ | এই মাস") + Search Bar + Month Selector / Category Filters
+      // 2. Segmented Switch ("আজ | এই মাস") + Search Bar + Active Period Range / Category Filters
       item(key = "filter_controls") {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
           HomeSegmentedModeSwitch(
@@ -251,12 +244,38 @@ fun HomeScreen(
             exit = fadeOut(tween(200)),
           ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-              MonthSelectorRow(
-                yearMonth = uiState.selectedYearMonth,
-                monthlyTotal = uiState.monthlyTotal,
-                onPrevMonth = { onShiftMonth(-1) },
-                onNextMonth = { onShiftMonth(1) },
-              )
+              Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth().testTag("home_active_period_badge"),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Text(
+                    text = uiState.activePeriodLabel.ifBlank {
+                      BengaliFormatters.formatBengaliMonthYear(uiState.selectedYearMonth, lang)
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                  Text(
+                    text =
+                      BengaliFormatters.formatTakaMasked(
+                        uiState.homePeriodTotal,
+                        hideBalance,
+                        language = lang,
+                      ),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                  )
+                }
+              }
 
               Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -287,22 +306,29 @@ fun HomeScreen(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
+          val periodHeading =
+            uiState.activePeriodLabel.ifBlank {
+              BengaliFormatters.formatBengaliMonthYear(uiState.selectedYearMonth, lang)
+            }
           Text(
             text =
               if (uiState.homeShowAllMonth) {
-                "${BengaliFormatters.formatBengaliMonthYear(uiState.selectedYearMonth, lang)}${strings.monthExpensesSuffix}"
+                "$periodHeading${strings.monthExpensesSuffix}"
               } else {
                 strings.todayExpensesHeading
               },
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(end = 8.dp),
           )
           if (displayedExpenses.isNotEmpty()) {
             val subTotal =
-              if (uiState.homeShowAllMonth) uiState.filteredMonthlyTotal else uiState.filteredTodayTotal
+              if (uiState.homeShowAllMonth) uiState.filteredHomePeriodTotal else uiState.filteredTodayTotal
             Text(
-              text = BengaliFormatters.formatTaka(subTotal, language = lang),
+              text = BengaliFormatters.formatTakaMasked(subTotal, hideBalance, language = lang),
               style = MaterialTheme.typography.titleMedium,
               fontWeight = FontWeight.Bold,
               color = MaterialTheme.colorScheme.primary,
@@ -340,6 +366,7 @@ fun HomeScreen(
                   onDelete = { onDeleteExpense(expense) },
                   asGroupedRow = true,
                   showDivider = index < visibleExpenses.lastIndex,
+                  hideBalance = hideBalance,
                 )
               }
             }
@@ -369,18 +396,19 @@ fun HomeScreen(
 @Composable
 private fun HomeBudgetRingCard(
   todayTotal: Double,
-  monthlyTotal: Double,
-  budget: MonthlyBudgetEntity?,
+  periodTotal: Double,
+  budgetAmount: Double,
   progressRatio: Float,
   isWarning80: Boolean,
   isExceeded: Boolean,
+  hideBalance: Boolean,
   onSetOrEditBudget: () -> Unit,
 ) {
   val strings = LocalAppStrings.current
   val lang = LocalAppLanguage.current
   val semantic = LocalSemanticColors.current
 
-  val hasBudget = budget != null && budget.limitAmount > 0.0
+  val hasBudget = budgetAmount > 0.0
   val trackColor = MaterialTheme.colorScheme.secondaryContainer
   val ringColor =
     when {
@@ -460,7 +488,7 @@ private fun HomeBudgetRingCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
           Text(
-            text = BengaliFormatters.formatTaka(todayTotal, language = lang),
+            text = BengaliFormatters.formatTakaMasked(todayTotal, hideBalance, language = lang),
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
@@ -480,8 +508,8 @@ private fun HomeBudgetRingCard(
               .testTag("set_budget_button"),
           verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-          if (hasBudget && budget != null) {
-            val remaining = budget.limitAmount - monthlyTotal
+          if (hasBudget) {
+            val remaining = budgetAmount - periodTotal
             val isOver = remaining < 0.0
             Text(
               text = if (isOver) strings.overBudgetLabel else strings.budgetRemainingShortLabel,
@@ -490,11 +518,15 @@ private fun HomeBudgetRingCard(
             )
             Text(
               text =
-                BengaliFormatters.formatTaka(kotlin.math.abs(remaining), language = lang),
+                BengaliFormatters.formatTakaMasked(
+                  kotlin.math.abs(remaining),
+                  hideBalance,
+                  language = lang,
+                ),
               style = MaterialTheme.typography.headlineMedium,
               fontWeight = FontWeight.Bold,
               color =
-                if (isOver) MaterialTheme.colorScheme.error
+                if (isOver && !hideBalance) MaterialTheme.colorScheme.error
                 else MaterialTheme.colorScheme.primary,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,

@@ -27,6 +27,10 @@ data class BackupPayload(
   val recurringRules: List<RecurringRuleEntity> = emptyList(),
   val incomeDraft: IncomeDraft? = null,
   val incomeEditDrafts: Map<Long, IncomeDraft> = emptyMap(),
+  val periods: List<PeriodEntity> = emptyList(),
+  val hasCompletedPeriodSetup: Boolean? = null,
+  val expectedSalaryDay: Int? = null,
+  val startWithBalanceHidden: Boolean? = null,
 )
 
 object BackupJsonCodec {
@@ -46,10 +50,14 @@ object BackupJsonCodec {
     recurringRules: List<RecurringRuleEntity> = emptyList(),
     incomeDraft: IncomeDraft? = null,
     incomeEditDrafts: Map<Long, IncomeDraft> = emptyMap(),
+    periods: List<PeriodEntity> = emptyList(),
+    hasCompletedPeriodSetup: Boolean? = null,
+    expectedSalaryDay: Int? = null,
+    startWithBalanceHidden: Boolean? = null,
   ): String {
     val root = JSONObject()
     root.put("app", "khorochkhata")
-    root.put("version", 8)
+    root.put("version", 9)
     root.put("exportedDateIso", exportedDateIso)
     root.put("exportedAtMillis", System.currentTimeMillis())
 
@@ -255,6 +263,31 @@ object BackupJsonCodec {
       }
     }
 
+    val periodsArray = JSONArray()
+    periods.forEach { p ->
+      periodsArray.put(
+        JSONObject().apply {
+          put("id", p.id)
+          put("startDate", p.startDate)
+          put("endDate", p.endDate ?: JSONObject.NULL)
+          put("budget", p.budget)
+          put("carryOver", p.carryOver)
+          put("closedAt", p.closedAt ?: JSONObject.NULL)
+        }
+      )
+    }
+    root.put("periods", periodsArray)
+
+    if (hasCompletedPeriodSetup != null) {
+      root.put("hasCompletedPeriodSetup", hasCompletedPeriodSetup)
+    }
+    if (expectedSalaryDay != null && expectedSalaryDay in 1..31) {
+      root.put("expectedSalaryDay", expectedSalaryDay)
+    }
+    if (startWithBalanceHidden != null) {
+      root.put("startWithBalanceHidden", startWithBalanceHidden)
+    }
+
     return root.toString(2)
   }
 
@@ -269,6 +302,7 @@ object BackupJsonCodec {
         !root.has("categories") &&
         !root.has("incomes") &&
         !root.has("recurringRules") &&
+        !root.has("periods") &&
         !root.has("assistantItems") &&
         !root.has("notes") &&
         !root.has("checklists") &&
@@ -602,6 +636,43 @@ object BackupJsonCodec {
           }
         }.getOrDefault(emptyMap())
 
+      val periods = mutableListOf<PeriodEntity>()
+      val periodsArray = root.optJSONArray("periods") ?: JSONArray()
+      for (i in 0 until periodsArray.length()) {
+        val obj = periodsArray.optJSONObject(i) ?: continue
+        val startDate = obj.optString("startDate", "").trim()
+        if (startDate.isBlank()) continue
+        val endDate =
+          if (obj.isNull("endDate")) null
+          else obj.optString("endDate", "").trim().ifBlank { null }
+        val closedAt =
+          if (obj.isNull("closedAt")) null
+          else obj.optLong("closedAt", 0L).takeIf { it > 0L }
+        periods.add(
+          PeriodEntity(
+            id = obj.optLong("id", 0L),
+            startDate = startDate,
+            endDate = endDate,
+            budget = obj.optDouble("budget", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            carryOver = obj.optDouble("carryOver", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            closedAt = closedAt,
+          )
+        )
+      }
+
+      val hasCompletedPeriodSetup =
+        if (root.has("hasCompletedPeriodSetup") && !root.isNull("hasCompletedPeriodSetup")) {
+          root.optBoolean("hasCompletedPeriodSetup")
+        } else null
+      val expectedSalaryDay =
+        if (root.has("expectedSalaryDay") && !root.isNull("expectedSalaryDay")) {
+          root.optInt("expectedSalaryDay", -1).takeIf { it in 1..31 }
+        } else null
+      val startWithBalanceHidden =
+        if (root.has("startWithBalanceHidden") && !root.isNull("startWithBalanceHidden")) {
+          root.optBoolean("startWithBalanceHidden")
+        } else null
+
       BackupPayload(
         exportedDateIso = exportedDate,
         expenses = expenses,
@@ -617,6 +688,10 @@ object BackupJsonCodec {
         recurringRules = recurringRules,
         incomeDraft = incomeDraft,
         incomeEditDrafts = incomeEditDrafts,
+        periods = periods,
+        hasCompletedPeriodSetup = hasCompletedPeriodSetup,
+        expectedSalaryDay = expectedSalaryDay,
+        startWithBalanceHidden = startWithBalanceHidden,
       )
     }
   }

@@ -439,6 +439,73 @@ interface AppStrings {
   val deleteRecurringTitle: String
   val deleteRecurringKeepPastButton: String
   val deleteRecurringDeletePastButton: String
+
+  // Salary-cycle Period, Comparison, Insights, Search, Yearly & Hide Balance strings
+  val periodSetupTitle: String
+  val periodSetupStartDateLabel: String
+  val periodSetupBudgetLabel: String
+  val periodSetupStartButton: String
+  val closePeriodButton: String
+  val closePeriodSheetTitle: String
+  val closePeriodDateLabel: String
+  val closePeriodNextBudgetLabel: String
+  val closePeriodCarryOverToggle: String
+  val closePeriodCarryOverHintFormat: String
+  val closePeriodConfirmButton: String
+  val periodClosedSuccessMsg: String
+  val sectionPeriodTitle: String
+  val reopenLastPeriodButton: String
+  val reopenMergeConfirmTitle: String
+  val reopenMergeConfirmMsg: String
+  val reopenMergeConfirmYes: String
+  val periodReopenedSuccessMsg: String
+  val editPeriodDatesTitle: String
+  val periodEndDateLabel: String
+  val periodDatesUpdatedMsg: String
+  val periodDatesInvalidError: String
+  val expectedSalaryDayTitle: String
+  val expectedSalaryDayNotSet: String
+  val expectedSalaryDayDialogTitle: String
+  val expectedSalaryDayClear: String
+  val expectedSalaryDayFormat: String
+  val periodHistoryTitle: String
+  val countPeriods: String
+  val comparisonCardTitle: String
+  val biggestIncreaseLabel: String
+  val biggestDecreaseLabel: String
+  val noPreviousPeriodForComparison: String
+  val insightsCardTitle: String
+  val noEnoughDataForInsights: String
+  val searchScreenTitle: String
+  val searchIconCd: String
+  val searchFilterPeriodAll: String
+  val searchFilterPeriodCurrent: String
+  val searchFilterPeriodPrevious: String
+  val searchFilterPeriodCustom: String
+  val searchFilterTypeAll: String
+  val searchFilterTypeExpense: String
+  val searchFilterTypeIncome: String
+  val searchFilterNeedAll: String
+  val searchFilterNeedYes: String
+  val searchFilterNeedNo: String
+  val searchMinAmountLabel: String
+  val searchMaxAmountLabel: String
+  val searchSortDateDesc: String
+  val searchSortDateAsc: String
+  val searchSortAmountDesc: String
+  val searchSortAmountAsc: String
+  val searchResetFiltersButton: String
+  val searchTotalsBannerFormat: String
+  val yearlyReportTitle: String
+  val yearlyPdfButton: String
+  val yearlyIncomeVsExpenseTitle: String
+  val yearlyAvgSummaryTitle: String
+  val yearlyCategoryShareTitle: String
+  val yearlyEmptyTitle: String
+  val hideBalanceCd: String
+  val startWithBalanceHiddenTitle: String
+  val prevPeriodCd: String
+  val nextPeriodCd: String
 }
 
 object BengaliStrings : AppStrings {
@@ -863,6 +930,72 @@ object BengaliStrings : AppStrings {
   override val deleteRecurringTitle = "পুনরাবৃত্ত নিয়ম মুছে ফেলবেন?"
   override val deleteRecurringKeepPastButton = "শুধু নিয়ম মুছুন (আগের খরচ থাকবে)"
   override val deleteRecurringDeletePastButton = "নিয়ম ও স্বয়ংক্রিয় খরচ মুছুন"
+
+  override val periodSetupTitle = "আপনার এই মাস কবে শুরু হয়েছে?"
+  override val periodSetupStartDateLabel = "শুরুর তারিখ"
+  override val periodSetupBudgetLabel = "এই মাসের বাজেট (৳)"
+  override val periodSetupStartButton = "শুরু করুন"
+  override val closePeriodButton = "মাস শেষ করুন"
+  override val closePeriodSheetTitle = "মাস শেষ করুন"
+  override val closePeriodDateLabel = "শেষ করার তারিখ"
+  override val closePeriodNextBudgetLabel = "পরবর্তী মাসের বাজেট (৳)"
+  override val closePeriodCarryOverToggle = "বাকি টাকা পরের মাসে যোগ করো"
+  override val closePeriodCarryOverHintFormat = "জের হিসেবে যোগ হবে: %1\$s"
+  override val closePeriodConfirmButton = "মাস শেষ ও নতুন শুরু করুন"
+  override val periodClosedSuccessMsg = "মাস শেষ হয়েছে, নতুন মাস শুরু হলো"
+  override val sectionPeriodTitle = "মাস"
+  override val reopenLastPeriodButton = "শেষ মাস আবার চালু করো"
+  override val reopenMergeConfirmTitle = "বর্তমান মাসের এন্ট্রি যোগ করবেন?"
+  override val reopenMergeConfirmMsg = "চলমান মাসে ইতিমধ্যে %1\$sটি এন্ট্রি আছে। আগের মাস আবার চালু করলে এগুলো সেই মাসের সাথে যুক্ত হবে।"
+  override val reopenMergeConfirmYes = "হ্যাঁ, যুক্ত করে চালু করুন"
+  override val periodReopenedSuccessMsg = "আগের মাস আবার চালু হয়েছে"
+  override val editPeriodDatesTitle = "মাসের তারিখ পরিবর্তন"
+  override val periodEndDateLabel = "শেষ তারিখ"
+  override val periodDatesUpdatedMsg = "মাসের তারিখ আপডেট হয়েছে"
+  override val periodDatesInvalidError = "তারিখ সঠিক নয় (অন্য মাসের সাথে মিলে যাচ্ছে বা শুরু শেষের পরে)"
+  override val expectedSalaryDayTitle = "সম্ভাব্য বেতনের তারিখ"
+  override val expectedSalaryDayNotSet = "নির্ধারিত নয়"
+  override val expectedSalaryDayDialogTitle = "সম্ভাব্য বেতনের দিন"
+  override val expectedSalaryDayClear = "মুছে ফেলুন"
+  override val expectedSalaryDayFormat = "প্রতি মাসের %1\$s তারিখ"
+  override val periodHistoryTitle = "পূর্ববর্তী মাসসমূহ"
+  override val countPeriods = "মাস"
+  override val comparisonCardTitle = "তুলনা (আগের মাসের সাথে)"
+  override val biggestIncreaseLabel = "সবচেয়ে বেড়েছে:"
+  override val biggestDecreaseLabel = "সবচেয়ে কমেছে:"
+  override val noPreviousPeriodForComparison = "তুলনার জন্য আগের কোনো মাস নেই"
+  override val insightsCardTitle = "ইনসাইট"
+  override val noEnoughDataForInsights = "ইনসাইট দেখাতে আরও কিছু এন্ট্রি যোগ করুন"
+  override val searchScreenTitle = "খোঁজ ও ফিল্টার"
+  override val searchIconCd = "খুঁজুন"
+  override val searchFilterPeriodAll = "সব"
+  override val searchFilterPeriodCurrent = "এই মাস"
+  override val searchFilterPeriodPrevious = "আগের মাস"
+  override val searchFilterPeriodCustom = "কাস্টম"
+  override val searchFilterTypeAll = "সব"
+  override val searchFilterTypeExpense = "খরচ"
+  override val searchFilterTypeIncome = "আয়"
+  override val searchFilterNeedAll = "সব"
+  override val searchFilterNeedYes = "প্রয়োজনীয়"
+  override val searchFilterNeedNo = "অপ্রয়োজনীয়"
+  override val searchMinAmountLabel = "সর্বনিম্ন (৳)"
+  override val searchMaxAmountLabel = "সর্বোচ্চ (৳)"
+  override val searchSortDateDesc = "নতুন আগে"
+  override val searchSortDateAsc = "পুরনো আগে"
+  override val searchSortAmountDesc = "বেশি টাকা"
+  override val searchSortAmountAsc = "কম টাকা"
+  override val searchResetFiltersButton = "ফিল্টার রিসেট"
+  override val searchTotalsBannerFormat = "%1\$sটি · খরচ %2\$s · আয় %3\$s · নিট %4\$s"
+  override val yearlyReportTitle = "বার্ষিক রিপোর্ট"
+  override val yearlyPdfButton = "বার্ষিক PDF"
+  override val yearlyIncomeVsExpenseTitle = "গত ১২ মাসের আয়, খরচ ও সঞ্চয়"
+  override val yearlyAvgSummaryTitle = "বার্ষিক মোট ও গড়"
+  override val yearlyCategoryShareTitle = "ক্যাটাগরি অনুযায়ী বার্ষিক অংশ"
+  override val yearlyEmptyTitle = "বার্ষিক রিপোর্টের জন্য এখনও ডেটা নেই"
+  override val hideBalanceCd = "ব্যালেন্স লুকান / দেখুন"
+  override val startWithBalanceHiddenTitle = "শুরুতে ব্যালেন্স লুকানো রাখুন"
+  override val prevPeriodCd = "আগের মাস"
+  override val nextPeriodCd = "পরবর্তী মাস"
 }
 
 object EnglishStrings : AppStrings {
@@ -1287,6 +1420,72 @@ object EnglishStrings : AppStrings {
   override val deleteRecurringTitle = "Delete Recurring Rule?"
   override val deleteRecurringKeepPastButton = "Delete Rule Only (Keep Past Entries)"
   override val deleteRecurringDeletePastButton = "Delete Rule & Auto Entries"
+
+  override val periodSetupTitle = "When did this month start?"
+  override val periodSetupStartDateLabel = "Start Date"
+  override val periodSetupBudgetLabel = "Budget for this period (৳)"
+  override val periodSetupStartButton = "Start Period"
+  override val closePeriodButton = "Close Month"
+  override val closePeriodSheetTitle = "Close Current Period"
+  override val closePeriodDateLabel = "Closing Date"
+  override val closePeriodNextBudgetLabel = "Next Period Budget (৳)"
+  override val closePeriodCarryOverToggle = "Carry over remaining budget"
+  override val closePeriodCarryOverHintFormat = "Carry-over amount: %1\$s"
+  override val closePeriodConfirmButton = "Close & Start Next"
+  override val periodClosedSuccessMsg = "Period closed, new period started"
+  override val sectionPeriodTitle = "Period"
+  override val reopenLastPeriodButton = "Reopen last closed period"
+  override val reopenMergeConfirmTitle = "Merge current period entries?"
+  override val reopenMergeConfirmMsg = "The active period already has %1\$s entries. Reopening the last closed period will merge them together."
+  override val reopenMergeConfirmYes = "Yes, Merge & Reopen"
+  override val periodReopenedSuccessMsg = "Last closed period reopened"
+  override val editPeriodDatesTitle = "Edit Period Dates"
+  override val periodEndDateLabel = "End Date"
+  override val periodDatesUpdatedMsg = "Period dates updated"
+  override val periodDatesInvalidError = "Invalid dates (overlaps adjacent period or start after end)"
+  override val expectedSalaryDayTitle = "Expected Salary Day"
+  override val expectedSalaryDayNotSet = "Not set"
+  override val expectedSalaryDayDialogTitle = "Expected Salary Day"
+  override val expectedSalaryDayClear = "Clear"
+  override val expectedSalaryDayFormat = "Day %1\$s of each month"
+  override val periodHistoryTitle = "Period History"
+  override val countPeriods = "Periods"
+  override val comparisonCardTitle = "Comparison (vs Previous)"
+  override val biggestIncreaseLabel = "Biggest increase:"
+  override val biggestDecreaseLabel = "Biggest drop:"
+  override val noPreviousPeriodForComparison = "No previous period to compare"
+  override val insightsCardTitle = "Insights"
+  override val noEnoughDataForInsights = "Add more entries to unlock insights"
+  override val searchScreenTitle = "Search & Filter"
+  override val searchIconCd = "Search"
+  override val searchFilterPeriodAll = "All"
+  override val searchFilterPeriodCurrent = "Current"
+  override val searchFilterPeriodPrevious = "Previous"
+  override val searchFilterPeriodCustom = "Custom"
+  override val searchFilterTypeAll = "All"
+  override val searchFilterTypeExpense = "Expense"
+  override val searchFilterTypeIncome = "Income"
+  override val searchFilterNeedAll = "All"
+  override val searchFilterNeedYes = "Needed"
+  override val searchFilterNeedNo = "Not Needed"
+  override val searchMinAmountLabel = "Min (৳)"
+  override val searchMaxAmountLabel = "Max (৳)"
+  override val searchSortDateDesc = "Newest"
+  override val searchSortDateAsc = "Oldest"
+  override val searchSortAmountDesc = "Highest"
+  override val searchSortAmountAsc = "Lowest"
+  override val searchResetFiltersButton = "Reset"
+  override val searchTotalsBannerFormat = "%1\$s matches · Spent %2\$s · Income %3\$s · Net %4\$s"
+  override val yearlyReportTitle = "Yearly Report"
+  override val yearlyPdfButton = "Yearly PDF"
+  override val yearlyIncomeVsExpenseTitle = "Last 12 Periods: Income, Expense & Savings"
+  override val yearlyAvgSummaryTitle = "Yearly Totals & Averages"
+  override val yearlyCategoryShareTitle = "Yearly Expense Share"
+  override val yearlyEmptyTitle = "No period data for yearly report yet"
+  override val hideBalanceCd = "Hide / Show balance"
+  override val startWithBalanceHiddenTitle = "Hide balance on launch"
+  override val prevPeriodCd = "Previous period"
+  override val nextPeriodCd = "Next period"
 }
 
 val LocalAppStrings = staticCompositionLocalOf<AppStrings> { BengaliStrings }

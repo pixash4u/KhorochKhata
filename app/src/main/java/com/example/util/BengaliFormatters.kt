@@ -385,4 +385,57 @@ object BengaliFormatters {
     val endLabel = formatBengaliShortDate(endIso, language)
     return "$startLabel – $endLabel"
   }
+
+  fun formatTakaMasked(
+    amount: Double,
+    hideBalance: Boolean,
+    includeSymbol: Boolean = true,
+    language: AppLanguage = AppLanguage.BENGALI,
+  ): String {
+    if (hideBalance) {
+      return if (includeSymbol) "৳ ••••" else "••••"
+    }
+    return formatTaka(amount, includeSymbol = includeSymbol, language = language)
+  }
+
+  fun formatDayMonthFull(
+    dateIso: String,
+    includeYear: Boolean = false,
+    language: AppLanguage = AppLanguage.BENGALI,
+  ): String {
+    val parts = dateIso.split("-")
+    if (parts.size != 3) return formatDigits(dateIso, language)
+    val y = parts[0].toIntOrNull() ?: return formatDigits(dateIso, language)
+    val m = (parts[1].toIntOrNull() ?: 1).coerceIn(1, 12)
+    val d = (parts[2].toIntOrNull() ?: 1).coerceIn(1, 31)
+    return if (language == AppLanguage.ENGLISH) {
+      val base = "$d ${englishMonthsShort[m - 1]}"
+      if (includeYear) "$base $y" else base
+    } else {
+      val base = "${toBengaliInt(d)} ${bengaliMonths[m - 1]}"
+      if (includeYear) "$base ${toBengaliInt(y)}" else base
+    }
+  }
+
+  fun clampDayInYearMonth(yearMonth: String, day: Int): String {
+    val maxDay = daysInMonth(yearMonth)
+    val clamped = day.coerceIn(1, maxDay)
+    return "$yearMonth-${clamped.toString().padStart(2, '0')}"
+  }
+
+  fun bengaliWeekdayName(calendarDayOfWeek: Int, language: AppLanguage = AppLanguage.BENGALI): String {
+    return if (language == AppLanguage.ENGLISH) {
+      when (calendarDayOfWeek) {
+        Calendar.SATURDAY -> "Saturday"
+        Calendar.SUNDAY -> "Sunday"
+        Calendar.MONDAY -> "Monday"
+        Calendar.TUESDAY -> "Tuesday"
+        Calendar.WEDNESDAY -> "Wednesday"
+        Calendar.THURSDAY -> "Thursday"
+        else -> "Friday"
+      }
+    } else {
+      bengaliWeekdays[calendarDayOfWeek] ?: ""
+    }
+  }
 }

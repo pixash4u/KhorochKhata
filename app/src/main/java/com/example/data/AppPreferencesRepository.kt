@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -59,6 +60,12 @@ class AppPreferencesRepository(private val context: Context) {
   private val keyTriggeredCategoryBudgetAlerts =
     stringSetPreferencesKey("triggered_category_budget_alerts")
   private val keyIncomeDraft = stringPreferencesKey("income_draft")
+  private val keyHasCompletedPeriodSetup =
+    booleanPreferencesKey("has_completed_period_setup")
+  private val keyExpectedSalaryDay = intPreferencesKey("expected_salary_day")
+  private val keyStartWithBalanceHidden = booleanPreferencesKey("start_with_balance_hidden")
+  private val keyLastSalaryReminderPeriodKey =
+    stringPreferencesKey("last_salary_reminder_period_key")
 
   private fun editDraftKey(expenseId: Long) = stringPreferencesKey("expense_edit_draft_$expenseId")
 
@@ -129,6 +136,26 @@ class AppPreferencesRepository(private val context: Context) {
   val incomeDraft: Flow<IncomeDraft?> =
     context.appPreferencesDataStore.data.map { prefs ->
       IncomeDraftCodec.decode(prefs[keyIncomeDraft])?.takeIf { it.hasAnyUserData() }
+    }
+
+  val hasCompletedPeriodSetup: Flow<Boolean> =
+    context.appPreferencesDataStore.data.map { prefs ->
+      prefs[keyHasCompletedPeriodSetup] ?: false
+    }
+
+  val expectedSalaryDay: Flow<Int?> =
+    context.appPreferencesDataStore.data.map { prefs ->
+      prefs[keyExpectedSalaryDay]?.takeIf { it in 1..31 }
+    }
+
+  val startWithBalanceHidden: Flow<Boolean> =
+    context.appPreferencesDataStore.data.map { prefs ->
+      prefs[keyStartWithBalanceHidden] ?: false
+    }
+
+  val lastSalaryReminderPeriodKey: Flow<String?> =
+    context.appPreferencesDataStore.data.map { prefs ->
+      prefs[keyLastSalaryReminderPeriodKey]
     }
 
   val incomeEditDrafts: Flow<Map<Long, IncomeDraft>> =
@@ -410,6 +437,34 @@ class AppPreferencesRepository(private val context: Context) {
     }
   }
 
+  suspend fun setHasCompletedPeriodSetup(completed: Boolean = true) {
+    context.appPreferencesDataStore.edit { prefs ->
+      prefs[keyHasCompletedPeriodSetup] = completed
+    }
+  }
+
+  suspend fun setExpectedSalaryDay(day: Int?) {
+    context.appPreferencesDataStore.edit { prefs ->
+      if (day != null && day in 1..31) {
+        prefs[keyExpectedSalaryDay] = day
+      } else {
+        prefs.remove(keyExpectedSalaryDay)
+      }
+    }
+  }
+
+  suspend fun setStartWithBalanceHidden(hidden: Boolean) {
+    context.appPreferencesDataStore.edit { prefs ->
+      prefs[keyStartWithBalanceHidden] = hidden
+    }
+  }
+
+  suspend fun markSalaryReminderSent(periodKey: String) {
+    context.appPreferencesDataStore.edit { prefs ->
+      prefs[keyLastSalaryReminderPeriodKey] = periodKey
+    }
+  }
+
   suspend fun cleanupLegacyScreenTimePreferences() {
     context.appPreferencesDataStore.edit { prefs ->
       prefs.asMap().keys
@@ -434,6 +489,10 @@ class AppPreferencesRepository(private val context: Context) {
       prefs.remove(keyExpenseDraft)
       prefs.remove(keyIncomeDraft)
       prefs.remove(keyTriggeredCategoryBudgetAlerts)
+      prefs.remove(keyHasCompletedPeriodSetup)
+      prefs.remove(keyExpectedSalaryDay)
+      prefs.remove(keyLastSalaryReminderPeriodKey)
+      prefs[keyStartWithBalanceHidden] = false
       prefs.asMap().keys
         .filter {
           it.name.startsWith("expense_edit_draft_") ||

@@ -50,6 +50,52 @@ interface IncomeDao {
   )
   suspend fun countIncomesForCategory(categoryId: Long, legacyKey: String): Int
 
+  @Query(
+    """
+    SELECT * FROM income
+    WHERE dateIso >= :startDate AND (:endDate IS NULL OR dateIso <= :endDate)
+    ORDER BY dateIso DESC, createdAt DESC
+    """
+  )
+  fun observeIncomesInDateRange(startDate: String, endDate: String?): Flow<List<IncomeEntity>>
+
+  @Query(
+    """
+    SELECT * FROM income
+    WHERE dateIso >= :startDate AND (:endDate IS NULL OR dateIso <= :endDate)
+    ORDER BY dateIso DESC, createdAt DESC
+    """
+  )
+  suspend fun getIncomesInDateRangeSnapshot(
+    startDate: String,
+    endDate: String?,
+  ): List<IncomeEntity>
+
+  @Query(
+    """
+    SELECT COUNT(*) FROM income
+    WHERE dateIso >= :startDate AND (:endDate IS NULL OR dateIso <= :endDate)
+    """
+  )
+  suspend fun countIncomesInDateRange(startDate: String, endDate: String?): Int
+
+  @Query(
+    """
+    SELECT * FROM income
+    WHERE (:startDate IS NULL OR dateIso >= :startDate)
+      AND (:endDate IS NULL OR dateIso <= :endDate)
+      AND (:minAmount IS NULL OR amount >= :minAmount)
+      AND (:maxAmount IS NULL OR amount <= :maxAmount)
+    ORDER BY dateIso DESC, createdAt DESC
+    """
+  )
+  suspend fun queryIncomesForSearch(
+    startDate: String?,
+    endDate: String?,
+    minAmount: Double?,
+    maxAmount: Double?,
+  ): List<IncomeEntity>
+
   @Query("DELETE FROM income")
   suspend fun clearAllIncomes()
 }

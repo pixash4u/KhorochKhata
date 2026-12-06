@@ -29,11 +29,13 @@ import com.example.data.IncomeCategory
 import com.example.data.IncomeDraft
 import com.example.data.IncomeEntity
 import com.example.data.MonthlyBudgetEntity
+import com.example.data.PeriodEntity
 import com.example.data.RecurringFrequency
 import com.example.data.RecurringRuleEntity
 import com.example.data.ReminderRepeat
 import com.example.data.ShoppingItemEntity
 import com.example.data.TodoItemEntity
+import com.example.data.UndoClosePeriodResult
 import com.example.data.UserProfilePrefs
 import com.example.ui.theme.AppLanguage
 import com.example.worker.RecurringExecutionCoordinator
@@ -44,9 +46,17 @@ import com.example.util.CsvExporter
 import com.example.util.GeneratedPdfResult
 import com.example.util.MonthlyPdfGenerator
 import com.example.util.MonthlyPdfReportInput
+import com.example.util.PeriodAnalyticsEngine
+import com.example.util.PeriodComparisonResult
+import com.example.util.PeriodMetricsSummary
 import com.example.util.PinHasher
 import com.example.util.ReminderNotificationHelper
+import com.example.util.SalaryCyclePaceResult
+import com.example.util.SearchCriteria
+import com.example.util.SearchResultsSummary
 import com.example.util.TaskReminderScheduler
+import com.example.util.YearlyPdfReportInput
+import com.example.util.YearlyReportSummary
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -237,6 +247,38 @@ data class ExpenseTrackerUiState(
   val totalStoredRecurringRulesCount: Int = 0,
   val newIncomeDraft: IncomeDraft? = null,
   val editIncomeDrafts: Map<Long, IncomeDraft> = emptyMap(),
+  // Salary-cycle periods, comparison, insights, search, yearly & hide balance
+  val allPeriods: List<PeriodEntity> = emptyList(),
+  val activeOpenPeriod: PeriodEntity = PeriodAnalyticsEngine.fallbackOpenPeriod(),
+  val selectedPeriod: PeriodEntity = PeriodAnalyticsEngine.fallbackOpenPeriod(),
+  val previousPeriod: PeriodEntity? = null,
+  val canSelectPrevPeriod: Boolean = false,
+  val canSelectNextPeriod: Boolean = false,
+  val activePeriodLabel: String = "",
+  val selectedPeriodLabel: String = "",
+  val hasCompletedPeriodSetup: Boolean = false,
+  val needsFirstPeriodSetup: Boolean = false,
+  val expectedSalaryDay: Int? = null,
+  val homePeriodExpenses: List<ExpenseEntity> = emptyList(),
+  val filteredHomePeriodExpenses: List<ExpenseEntity> = emptyList(),
+  val filteredHomePeriodTotal: Double = 0.0,
+  val homePeriodTotal: Double = 0.0,
+  val homePeriodIncomeTotal: Double = 0.0,
+  val homePeriodSavings: Double = 0.0,
+  val homePeriodBudget: Double = 0.0,
+  val homePeriodBudgetRatio: Float = 0f,
+  val homePeriodBudgetWarning80: Boolean = false,
+  val homePeriodBudgetExceeded: Boolean = false,
+  val homePaceResult: SalaryCyclePaceResult? = null,
+  val isBalanceHidden: Boolean = false,
+  val startWithBalanceHidden: Boolean = false,
+  val periodMetricsList: List<PeriodMetricsSummary> = emptyList(),
+  val periodComparison: PeriodComparisonResult? = null,
+  val periodInsights: List<String> = emptyList(),
+  val yearlyReportSummary: YearlyReportSummary = YearlyReportSummary(),
+  val searchCriteria: SearchCriteria = SearchCriteria(),
+  val searchResults: SearchResultsSummary = SearchResultsSummary(),
+  val pendingUndoMergeConfirmation: UndoClosePeriodResult.NeedsMergeConfirmation? = null,
 ) {
   val hasUnsavedNewExpenseDraft: Boolean
     get() = newExpenseDraft?.hasAnyUserData() == true
@@ -269,6 +311,11 @@ class ExpenseTrackerViewModel(
   private val editIncomeDraftsOverrideFlow = MutableStateFlow<Map<Long, IncomeDraft?>>(emptyMap())
   private val optimisticExpenseFlow = MutableStateFlow(OptimisticExpenseState())
   private val tempOptimisticIdCounter = AtomicLong(-1L)
+  private val selectedPeriodIdFlow = MutableStateFlow<Long?>(null)
+  private val isBalanceHiddenSessionFlow = MutableStateFlow<Boolean?>(null)
+  private val searchCriteriaFlow = MutableStateFlow(SearchCriteria())
+  private val pendingUndoMergeConfirmationFlow =
+    MutableStateFlow<UndoClosePeriodResult.NeedsMergeConfirmation?>(null)
 
   @Volatile private var latestPinHash: String? = null
   @Volatile private var latestLanguage: AppLanguage = AppLanguage.BENGALI
@@ -277,6 +324,8 @@ class ExpenseTrackerViewModel(
   @Volatile
   private var latestResolvedIncomeCategories: List<CategoryItem> =
     CategoryCatalog.defaultIncomeEntities().map(CategoryCatalog::fromEntity)
+  @Volatile private var latestPeriods: List<PeriodEntity> = emptyList()
+  @Volatile private var latestSelectedPeriod: PeriodEntity = PeriodAnalyticsEngine.fallbackOpenPeriod()
   private var suppressNextBackgroundLock = false
   private var hasAttemptedAutoBackupThisSession = false
   private var hasRunDeferredMaintenance = false
@@ -284,6 +333,9 @@ class ExpenseTrackerViewModel(
 
   private val _pdfReportState = MutableStateFlow<PdfReportUiState>(PdfReportUiState.Idle)
   val pdfReportState: StateFlow<PdfReportUiState> = _pdfReportState
+
+  private val _yearlyPdfReportState = MutableStateFlow<PdfReportUiState>(PdfReportUiState.Idle)
+  val yearlyPdfReportState: StateFlow<PdfReportUiState> = _yearlyPdfReportState
 
   private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
   val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
@@ -492,6 +544,38 @@ class ExpenseTrackerViewModel(
       )
     }
 
+  private val periodAndSearchMetaFlow =
+    combine(
+      repository.observeAllPeriods(),
+      preferencesRepository.hasCompletedPeriodSetup,
+      preferencesRepository.expectedSalaryDay,
+      preferencesRepository.startWithBalanceHidden,
+      selectedPeriodIdFlow,
+      isBalanceHiddenSessionFlow,
+      searchCriteriaFlow,
+      pendingUndoMergeConfirmationFlow,
+    ) { values ->
+      @Suppress("UNCHECKED_CAST")
+      val periods = values[0] as List<PeriodEntity>
+      val hasSetup = values[1] as Boolean
+      val salaryDay = values[2] as Int?
+      val startHidden = values[3] as Boolean
+      val selectedPeriodId = values[4] as Long?
+      val sessionHidden = values[5] as Boolean?
+      val searchCrit = values[6] as SearchCriteria
+      val undoConfirm = values[7] as UndoClosePeriodResult.NeedsMergeConfirmation?
+      PeriodAndSearchSlice(
+        periods = periods,
+        hasCompletedSetup = hasSetup,
+        expectedSalaryDay = salaryDay,
+        startWithBalanceHidden = startHidden,
+        selectedPeriodId = selectedPeriodId,
+        isBalanceHidden = sessionHidden ?: startHidden,
+        searchCriteria = searchCrit,
+        pendingUndoMergeConfirmation = undoConfirm,
+      )
+    }
+
   val uiState: StateFlow<ExpenseTrackerUiState> =
     combine(
       baseFilterStateFlow,
@@ -505,6 +589,7 @@ class ExpenseTrackerViewModel(
       todoAndOptimisticFlow,
       draftsSliceFlow,
       incomeAndRecurringFlow,
+      periodAndSearchMetaFlow,
     ) { values ->
       val filter = values[0] as FilterSlice
       @Suppress("UNCHECKED_CAST") val todayList = values[1] as List<ExpenseEntity>
@@ -517,6 +602,7 @@ class ExpenseTrackerViewModel(
       val todoSlice = values[8] as TodoAndOptimisticSlice
       val draftSlice = values[9] as DraftSlice
       val incomeAndRecurringSlice = values[10] as IncomeAndRecurringSlice
+      val periodSlice = values[11] as PeriodAndSearchSlice
 
       buildUiState(
         filter = filter,
@@ -532,6 +618,7 @@ class ExpenseTrackerViewModel(
         todoSlice = todoSlice,
         draftSlice = draftSlice,
         incomeAndRecurringSlice = incomeAndRecurringSlice,
+        periodSlice = periodSlice,
       )
     }
       .flowOn(Dispatchers.Default)
@@ -556,6 +643,7 @@ class ExpenseTrackerViewModel(
         }
       }
       runCatching { preferencesRepository.cleanupLegacyScreenTimePreferences() }
+      runCatching { checkSalaryDayReminderIfDue() }
     }
   }
 
@@ -596,6 +684,203 @@ class ExpenseTrackerViewModel(
     val normalized =
       if (startIso <= endIso) startIso to endIso else endIso to startIso
     pieRangeSelectionFlow.value = PieChartDateRange.CUSTOM to normalized
+  }
+
+  // ==================== Salary-Cycle Periods, Search & Hide Balance Actions ====================
+
+  fun completeInitialPeriodSetup(startDateIso: String, budget: Double) {
+    viewModelScope.launch(safeExceptionHandler) {
+      val cleanBudget = budget.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+      val openPeriod =
+        withContext(Dispatchers.IO) {
+          val defBudget = preferencesRepository.userProfile.first().defaultMonthlyBudget
+          val created =
+            repository.completeInitialPeriodSetupTransaction(
+              initialStartDate = startDateIso,
+              initialBudget = cleanBudget,
+              fallbackDefaultBudget = defBudget,
+            )
+          preferencesRepository.setHasCompletedPeriodSetup(true)
+          if (cleanBudget > 0.0 && defBudget == null) {
+            preferencesRepository.setDefaultMonthlyBudget(cleanBudget)
+          }
+          created
+        }
+      selectedPeriodIdFlow.value = openPeriod.id
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "Period configured"
+        else "নতুন মাস শুরু হয়েছে"
+      )
+    }
+  }
+
+  fun closeCurrentPeriod(
+    closingDateIso: String,
+    nextPeriodBudget: Double,
+    carryOverRemaining: Boolean,
+  ) {
+    viewModelScope.launch(safeExceptionHandler) {
+      val cleanNextBudget = nextPeriodBudget.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+      val nextOpen =
+        withContext(Dispatchers.IO) {
+          val defBudget = preferencesRepository.userProfile.first().defaultMonthlyBudget ?: 0.0
+          val created =
+            repository.closeCurrentPeriodTransaction(
+              closingDateIso = closingDateIso,
+              nextPeriodBudget = cleanNextBudget,
+              carryOverRemaining = carryOverRemaining,
+              defaultFallbackBudget = defBudget,
+            )
+          if (created != null) {
+            preferencesRepository.setHasCompletedPeriodSetup(true)
+            if (cleanNextBudget > 0.0) {
+              preferencesRepository.setDefaultMonthlyBudget(cleanNextBudget)
+            }
+          }
+          created
+        }
+      if (nextOpen != null) {
+        selectedPeriodIdFlow.value = nextOpen.id
+        _snackbarMessages.tryEmit(
+          if (latestLanguage == AppLanguage.ENGLISH) "Period closed, new period started"
+          else "মাস শেষ হয়েছে, নতুন মাস শুরু হলো"
+        )
+      } else {
+        _snackbarMessages.tryEmit(
+          if (latestLanguage == AppLanguage.ENGLISH) "Invalid closing date"
+          else "সঠিক শেষ তারিখ নির্বাচন করুন"
+        )
+      }
+    }
+  }
+
+  fun undoReopenLastPeriod(mergeConfirmed: Boolean = false) {
+    viewModelScope.launch(safeExceptionHandler) {
+      val outcome =
+        withContext(Dispatchers.IO) {
+          repository.undoLastClosedPeriodTransaction(mergeIfCurrentHasEntries = mergeConfirmed)
+        }
+      when (outcome) {
+        is UndoClosePeriodResult.Success -> {
+          pendingUndoMergeConfirmationFlow.value = null
+          selectedPeriodIdFlow.value = null
+          _snackbarMessages.tryEmit(
+            if (latestLanguage == AppLanguage.ENGLISH) "Last closed period reopened"
+            else "আগের মাস আবার চালু হয়েছে"
+          )
+        }
+        is UndoClosePeriodResult.NeedsMergeConfirmation -> {
+          pendingUndoMergeConfirmationFlow.value = outcome
+        }
+        is UndoClosePeriodResult.NoClosedPeriodFound -> {
+          pendingUndoMergeConfirmationFlow.value = null
+          _snackbarMessages.tryEmit(
+            if (latestLanguage == AppLanguage.ENGLISH) "No closed period to reopen"
+            else "পুনরায় চালু করার মতো কোনো শেষ মাস নেই"
+          )
+        }
+      }
+    }
+  }
+
+  fun dismissUndoMergeConfirmation() {
+    pendingUndoMergeConfirmationFlow.value = null
+  }
+
+  fun updatePeriodBoundaries(
+    periodId: Long,
+    newStartDate: String?,
+    newEndDate: String?,
+    onResult: (Boolean) -> Unit = {},
+  ) {
+    viewModelScope.launch(safeExceptionHandler) {
+      val ok =
+        withContext(Dispatchers.IO) {
+          repository.updatePeriodBoundariesTransaction(periodId, newStartDate, newEndDate)
+        }
+      onResult(ok)
+      _snackbarMessages.tryEmit(
+        if (ok) {
+          if (latestLanguage == AppLanguage.ENGLISH) "Period dates updated"
+          else "মাসের তারিখ আপডেট হয়েছে"
+        } else {
+          if (latestLanguage == AppLanguage.ENGLISH) "Invalid dates (overlaps adjacent period)"
+          else "তারিখ সঠিক নয় (অন্য মাসের সাথে মিলে যাচ্ছে বা শুরু শেষের পরে)"
+        }
+      )
+    }
+  }
+
+  fun setExpectedSalaryDay(day: Int?) {
+    viewModelScope.launch(safeExceptionHandler) {
+      preferencesRepository.setExpectedSalaryDay(day?.takeIf { it in 1..31 })
+      withContext(Dispatchers.IO) { checkSalaryDayReminderIfDue() }
+      _snackbarMessages.tryEmit(
+        if (day != null && day in 1..31) {
+          if (latestLanguage == AppLanguage.ENGLISH) "Expected salary day saved"
+          else "সম্ভাব্য বেতনের তারিখ সেভ হয়েছে"
+        } else {
+          if (latestLanguage == AppLanguage.ENGLISH) "Expected salary day cleared"
+          else "সম্ভাব্য বেতনের তারিখ সরানো হয়েছে"
+        }
+      )
+    }
+  }
+
+  fun selectPeriodById(periodId: Long) {
+    selectedPeriodIdFlow.value = periodId
+  }
+
+  fun shiftSelectedPeriod(deltaFromOldToNew: Int) {
+    val allDesc = latestPeriods.sortedByDescending { it.startDate }
+    if (allDesc.isEmpty()) {
+      // Calendar month fallback when DB periods table is empty
+      shiftSelectedMonth(deltaFromOldToNew)
+      return
+    }
+    val curIdx = allDesc.indexOfFirst { it.id == latestSelectedPeriod.id }.coerceAtLeast(0)
+    // Negative delta means go backward in time (higher index in DESC list); positive means newer (lower index)
+    val nextIdx = (curIdx - deltaFromOldToNew).coerceIn(0, allDesc.lastIndex)
+    selectedPeriodIdFlow.value = allDesc[nextIdx].id
+  }
+
+  fun toggleBalanceHidden() {
+    val current = uiState.value.isBalanceHidden
+    isBalanceHiddenSessionFlow.value = !current
+  }
+
+  fun setStartWithBalanceHidden(hidden: Boolean) {
+    viewModelScope.launch(safeExceptionHandler) {
+      preferencesRepository.setStartWithBalanceHidden(hidden)
+      isBalanceHiddenSessionFlow.value = hidden
+    }
+  }
+
+  fun updateSearchCriteria(transform: (SearchCriteria) -> SearchCriteria) {
+    searchCriteriaFlow.update(transform)
+  }
+
+  fun resetSearchCriteria() {
+    searchCriteriaFlow.value = SearchCriteria()
+  }
+
+  private suspend fun checkSalaryDayReminderIfDue() {
+    val ctx = appContext ?: return
+    val openPeriod = repository.getOpenPeriodSnapshot() ?: return
+    val salaryDay = preferencesRepository.expectedSalaryDay.first()
+    val lastKey = preferencesRepository.lastSalaryReminderPeriodKey.first()
+    val today = BengaliFormatters.currentDateIso()
+    val (due, key) =
+      PeriodAnalyticsEngine.isSalaryReminderDue(
+        openPeriod = openPeriod,
+        expectedSalaryDay = salaryDay,
+        todayIso = today,
+        lastSentKey = lastKey,
+      )
+    if (due && key != null) {
+      ReminderNotificationHelper.showSalaryDayClosePeriodNotification(ctx, openPeriod, latestLanguage)
+      preferencesRepository.markSalaryReminderSent(key)
+    }
   }
 
   fun toggleTheme(currentlyDark: Boolean) {
@@ -1016,7 +1301,7 @@ class ExpenseTrackerViewModel(
               preferencesRepository.clearEditExpenseDraft(editingId)
             }
 
-            // Check per-category budget thresholds
+            // Check per-category budget thresholds scoped to the active/matching salary-cycle period (or calendar month fallback)
             val freshCategories =
               repository.getAllCategoriesSnapshot().map(CategoryCatalog::fromEntity)
             val targetCat =
@@ -1024,50 +1309,74 @@ class ExpenseTrackerViewModel(
                 ?: resolvedCategory
             val catBudget = targetCat.monthlyBudget
             if (catBudget != null && catBudget > 0.0 && savedExpenseId > 0L) {
-              val monthSpent =
-                repository
-                  .getAllExpensesSnapshot()
-                  .filter {
-                    it.yearMonth == yearMonth &&
-                      (it.categoryId == targetCat.id ||
-                        (it.categoryId <= 0L && it.category.equals(targetCat.key, ignoreCase = true)))
-                  }
-                  .sumOf { it.amount }
-              val ratio = monthSpent / catBudget
+              val allPeriods = repository.getAllPeriodsSnapshot()
+              val matchingPeriod = PeriodAnalyticsEngine.findPeriodForDate(dateIso, allPeriods)
+              val allExpenses = repository.getAllExpensesSnapshot()
+              val (periodSpent, alertScopeKey, periodLabel) =
+                if (matchingPeriod != null) {
+                  val spent =
+                    allExpenses
+                      .filter {
+                        PeriodAnalyticsEngine.isDateInPeriod(it.dateIso, matchingPeriod) &&
+                          (it.categoryId == targetCat.id ||
+                            (it.categoryId <= 0L && it.category.equals(targetCat.key, ignoreCase = true)))
+                      }
+                      .sumOf { it.amount }
+                  val label =
+                    PeriodAnalyticsEngine.formatPeriodRangeLabel(
+                      matchingPeriod.startDate,
+                      matchingPeriod.endDate,
+                      latestLanguage,
+                    )
+                  Triple(spent, "period_${matchingPeriod.id}", label)
+                } else {
+                  val monthSpent =
+                    allExpenses
+                      .filter {
+                        it.yearMonth == yearMonth &&
+                          (it.categoryId == targetCat.id ||
+                            (it.categoryId <= 0L && it.category.equals(targetCat.key, ignoreCase = true)))
+                      }
+                      .sumOf { it.amount }
+                  Triple(monthSpent, yearMonth, "")
+                }
+              val ratio = periodSpent / catBudget
               if (ratio > 1.0) {
                 categoryExceededSnackbar = true
               }
               val alertsEnabled = preferencesRepository.categoryBudgetAlertsEnabled.first()
               if (alertsEnabled) {
                 if (ratio >= 1.0) {
-                  val key100 = "$yearMonth|${targetCat.id}|100"
+                  val key100 = "$alertScopeKey|${targetCat.id}|100"
                   if (preferencesRepository.markCategoryBudgetAlertTriggered(key100)) {
                     appContext?.let { ctx ->
                       ReminderNotificationHelper.showCategoryBudgetAlertNotification(
                         context = ctx,
                         categoryName = targetCat.label(latestLanguage),
-                        spent = monthSpent,
+                        spent = periodSpent,
                         budget = catBudget,
                         thresholdPercent = 100,
                         yearMonth = yearMonth,
                         categoryId = targetCat.id,
                         language = latestLanguage,
+                        periodLabel = periodLabel,
                       )
                     }
                   }
                 } else if (ratio >= 0.80) {
-                  val key80 = "$yearMonth|${targetCat.id}|80"
+                  val key80 = "$alertScopeKey|${targetCat.id}|80"
                   if (preferencesRepository.markCategoryBudgetAlertTriggered(key80)) {
                     appContext?.let { ctx ->
                       ReminderNotificationHelper.showCategoryBudgetAlertNotification(
                         context = ctx,
                         categoryName = targetCat.label(latestLanguage),
-                        spent = monthSpent,
+                        spent = periodSpent,
                         budget = catBudget,
                         thresholdPercent = 80,
                         yearMonth = yearMonth,
                         categoryId = targetCat.id,
                         language = latestLanguage,
+                        periodLabel = periodLabel,
                       )
                     }
                   }
@@ -1437,6 +1746,13 @@ class ExpenseTrackerViewModel(
 
   fun setMonthlyBudget(limitAmount: Double) {
     viewModelScope.launch {
+      val periods = repository.getAllPeriodsSnapshot()
+      if (periods.isNotEmpty()) {
+        val target = periods.firstOrNull { it.id == latestSelectedPeriod.id } ?: periods.firstOrNull { it.isOpen }
+        if (target != null) {
+          repository.updatePeriodBudgetTransaction(target.id, limitAmount)
+        }
+      }
       val ym = selectedYearMonthFlow.value
       repository.setMonthlyBudget(ym, limitAmount)
       if (ym == BengaliFormatters.currentYearMonth() ||
@@ -1444,11 +1760,17 @@ class ExpenseTrackerViewModel(
       ) {
         preferencesRepository.setDefaultMonthlyBudget(limitAmount)
       }
-      val monthTitle = BengaliFormatters.formatBengaliMonthYear(ym, latestLanguage)
+      val label =
+        if (periods.isNotEmpty()) {
+          val target = periods.firstOrNull { it.id == latestSelectedPeriod.id } ?: periods.first()
+          PeriodAnalyticsEngine.formatPeriodRangeLabel(target.startDate, target.endDate, latestLanguage)
+        } else {
+          BengaliFormatters.formatBengaliMonthYear(ym, latestLanguage)
+        }
       val formatted = BengaliFormatters.formatTaka(limitAmount, language = latestLanguage)
       _snackbarMessages.tryEmit(
-        if (latestLanguage == AppLanguage.ENGLISH) "Budget set for $monthTitle: $formatted"
-        else "$monthTitle-এর বাজেট সেট হয়েছে: $formatted"
+        if (latestLanguage == AppLanguage.ENGLISH) "Budget set for $label: $formatted"
+        else "$label-এর বাজেট সেট হয়েছে: $formatted"
       )
     }
   }
@@ -1476,6 +1798,10 @@ class ExpenseTrackerViewModel(
         repository.setMonthlyBudget(currentYm, validAmount)
         if (selectedYearMonthFlow.value != currentYm) {
           repository.setMonthlyBudget(selectedYearMonthFlow.value, validAmount)
+        }
+        val openPeriod = repository.getOpenPeriodSnapshot()
+        if (openPeriod != null && openPeriod.budget <= 0.0) {
+          repository.updatePeriodBudgetTransaction(openPeriod.id, validAmount)
         }
       }
       _snackbarMessages.tryEmit(
@@ -1585,6 +1911,10 @@ class ExpenseTrackerViewModel(
       searchQueryFlow.value = ""
       selectedCategoryFilterFlow.value = null
       homeShowAllMonthFlow.value = false
+      selectedPeriodIdFlow.value = null
+      isBalanceHiddenSessionFlow.value = false
+      searchCriteriaFlow.value = SearchCriteria()
+      pendingUndoMergeConfirmationFlow.value = null
       isUnlockedThisSessionFlow.value = true
       _snackbarMessages.tryEmit(
         if (latestLanguage == AppLanguage.ENGLISH) "All data deleted permanently"
@@ -1675,16 +2005,22 @@ class ExpenseTrackerViewModel(
           val customCats = preferencesRepository.customCategories.first()
           val (newDraft, editDrafts) = currentDraftsForBackup()
           val (newIncomeDraft, editIncomeDrafts) = currentIncomeDraftsForBackup()
+          val hasPeriodSetup = preferencesRepository.hasCompletedPeriodSetup.first()
+          val salaryDay = preferencesRepository.expectedSalaryDay.first()
+          val startHidden = preferencesRepository.startWithBalanceHidden.first()
           val json =
             withContext(Dispatchers.IO) {
               repository.exportBackupJson(
-                today,
-                profileData,
-                customCats,
-                newDraft,
-                editDrafts,
-                newIncomeDraft,
-                editIncomeDrafts,
+                todayIso = today,
+                profile = profileData,
+                customCategories = customCats,
+                expenseDraft = newDraft,
+                expenseEditDrafts = editDrafts,
+                incomeDraft = newIncomeDraft,
+                incomeEditDrafts = editIncomeDrafts,
+                hasCompletedPeriodSetup = hasPeriodSetup,
+                expectedSalaryDay = salaryDay,
+                startWithBalanceHidden = startHidden,
               )
             }
           manager.uploadBackupToAppDataFolder(token, json).getOrThrow()
@@ -1895,16 +2231,22 @@ class ExpenseTrackerViewModel(
         val customCats = preferencesRepository.customCategories.first()
         val (newDraft, editDrafts) = currentDraftsForBackup()
         val (newIncomeDraft, editIncomeDrafts) = currentIncomeDraftsForBackup()
+        val hasPeriodSetup = preferencesRepository.hasCompletedPeriodSetup.first()
+        val salaryDay = preferencesRepository.expectedSalaryDay.first()
+        val startHidden = preferencesRepository.startWithBalanceHidden.first()
         val json =
           withContext(Dispatchers.IO) {
             repository.exportBackupJson(
-              today,
-              profileData,
-              customCats,
-              newDraft,
-              editDrafts,
-              newIncomeDraft,
-              editIncomeDrafts,
+              todayIso = today,
+              profile = profileData,
+              customCategories = customCats,
+              expenseDraft = newDraft,
+              expenseEditDrafts = editDrafts,
+              incomeDraft = newIncomeDraft,
+              incomeEditDrafts = editIncomeDrafts,
+              hasCompletedPeriodSetup = hasPeriodSetup,
+              expectedSalaryDay = salaryDay,
+              startWithBalanceHidden = startHidden,
             )
           }
         manager.uploadBackupToAppDataFolder(token, json).getOrThrow()
@@ -1965,15 +2307,21 @@ class ExpenseTrackerViewModel(
             val customCats = preferencesRepository.customCategories.first()
             val (newDraft, editDrafts) = currentDraftsForBackup()
             val (newIncomeDraft, editIncomeDrafts) = currentIncomeDraftsForBackup()
+            val hasPeriodSetup = preferencesRepository.hasCompletedPeriodSetup.first()
+            val salaryDay = preferencesRepository.expectedSalaryDay.first()
+            val startHidden = preferencesRepository.startWithBalanceHidden.first()
             val json =
               repository.exportBackupJson(
-                today,
-                profileData,
-                customCats,
-                newDraft,
-                editDrafts,
-                newIncomeDraft,
-                editIncomeDrafts,
+                todayIso = today,
+                profile = profileData,
+                customCategories = customCats,
+                expenseDraft = newDraft,
+                expenseEditDrafts = editDrafts,
+                incomeDraft = newIncomeDraft,
+                incomeEditDrafts = editIncomeDrafts,
+                hasCompletedPeriodSetup = hasPeriodSetup,
+                expectedSalaryDay = salaryDay,
+                startWithBalanceHidden = startHidden,
               )
             contentResolver.openOutputStream(uri)?.use { out ->
               out.write(json.toByteArray(Charsets.UTF_8))
@@ -2045,6 +2393,19 @@ class ExpenseTrackerViewModel(
           }
         preferencesRepository.restoreProfileFromBackup(profileData, restoredAvatarPath)
       }
+      if (payload.hasCompletedPeriodSetup != null) {
+        preferencesRepository.setHasCompletedPeriodSetup(payload.hasCompletedPeriodSetup)
+      } else if (payload.periods.isNotEmpty() || payload.expenses.isNotEmpty() || payload.incomes.isNotEmpty()) {
+        preferencesRepository.setHasCompletedPeriodSetup(true)
+      }
+      if (payload.expectedSalaryDay != null) {
+        preferencesRepository.setExpectedSalaryDay(payload.expectedSalaryDay)
+      }
+      if (payload.startWithBalanceHidden != null) {
+        preferencesRepository.setStartWithBalanceHidden(payload.startWithBalanceHidden)
+        isBalanceHiddenSessionFlow.value = payload.startWithBalanceHidden
+      }
+      selectedPeriodIdFlow.value = null
       appContext?.let { ctx ->
         TaskReminderScheduler.rescheduleAllTaskReminders(ctx, payload.todoItems)
       }
@@ -2133,6 +2494,7 @@ class ExpenseTrackerViewModel(
     todoSlice: TodoAndOptimisticSlice,
     draftSlice: DraftSlice,
     incomeAndRecurringSlice: IncomeAndRecurringSlice,
+    periodSlice: PeriodAndSearchSlice,
   ): ExpenseTrackerUiState {
     val customCats = securitySlice.customCategories
     val expenseCategoryEntities = categoryEntities.filter { !it.isIncome }
@@ -2155,10 +2517,92 @@ class ExpenseTrackerViewModel(
     val optimistic = todoSlice.optimisticExpenses
     val effectiveTodayExpenses =
       applyOptimisticExpenses(todayExpenses, optimistic) { it.dateIso == filter.todayIso }
-    val effectiveMonthlyExpenses =
-      applyOptimisticExpenses(monthlyExpenses, optimistic) { it.yearMonth == filter.selectedYearMonth }
     val effectiveAllExpenses =
       applyOptimisticExpenses(backupSlice.allExpenses, optimistic) { true }
+
+    val periodsDesc = periodSlice.periods.sortedByDescending { it.startDate }
+    latestPeriods = periodsDesc
+    val hasRealPeriods = periodsDesc.isNotEmpty()
+    val defaultFallbackBudgetAmount =
+      budget?.limitAmount ?: securitySlice.userProfile.defaultMonthlyBudget ?: 0.0
+
+    val activeOpenPeriod =
+      if (hasRealPeriods) {
+        periodsDesc.firstOrNull { it.isOpen } ?: periodsDesc.first()
+      } else {
+        PeriodAnalyticsEngine.fallbackOpenPeriod(filter.todayIso, defaultFallbackBudgetAmount)
+      }
+
+    val selectedPeriod =
+      if (hasRealPeriods) {
+        periodsDesc.firstOrNull { it.id == periodSlice.selectedPeriodId } ?: activeOpenPeriod
+      } else {
+        val currentYm = BengaliFormatters.yearMonthFromDate(filter.todayIso)
+        if (filter.selectedYearMonth == currentYm) {
+          activeOpenPeriod
+        } else {
+          PeriodEntity(
+            id = 0L,
+            startDate = BengaliFormatters.startOfMonthIso(filter.selectedYearMonth),
+            endDate = BengaliFormatters.endOfMonthIso(filter.selectedYearMonth),
+            budget = defaultFallbackBudgetAmount,
+            carryOver = 0.0,
+            closedAt = 0L,
+          )
+        }
+      }
+    latestSelectedPeriod = selectedPeriod
+
+    val selectedIdxInDesc =
+      if (hasRealPeriods) periodsDesc.indexOfFirst { it.id == selectedPeriod.id }.coerceAtLeast(0) else -1
+    val previousPeriod =
+      if (hasRealPeriods && selectedIdxInDesc >= 0) periodsDesc.getOrNull(selectedIdxInDesc + 1)
+      else null
+    val canSelectPrevPeriod =
+      if (hasRealPeriods) selectedIdxInDesc < periodsDesc.lastIndex else true
+    val canSelectNextPeriod =
+      if (hasRealPeriods) selectedIdxInDesc > 0 else true
+
+    val activePeriodLabel =
+      PeriodAnalyticsEngine.formatPeriodRangeLabel(
+        startIso = activeOpenPeriod.startDate,
+        endIso = activeOpenPeriod.endDate,
+        language = securitySlice.language,
+      )
+    val selectedPeriodLabel =
+      if (hasRealPeriods) {
+        PeriodAnalyticsEngine.formatPeriodRangeLabel(
+          startIso = selectedPeriod.startDate,
+          endIso = selectedPeriod.endDate,
+          language = securitySlice.language,
+        )
+      } else {
+        PeriodAnalyticsEngine.formatPeriodRangeLabel(
+          startIso = selectedPeriod.startDate,
+          endIso = selectedPeriod.endDate,
+          language = securitySlice.language,
+        )
+      }
+
+    val effectiveMonthlyExpenses =
+      if (hasRealPeriods) {
+        effectiveAllExpenses
+          .filter { PeriodAnalyticsEngine.isDateInPeriod(it.dateIso, selectedPeriod) }
+          .sortedWith(compareByDescending<ExpenseEntity> { it.dateIso }.thenByDescending { it.createdAt })
+      } else {
+        applyOptimisticExpenses(monthlyExpenses, optimistic) { it.yearMonth == filter.selectedYearMonth }
+      }
+
+    val homePeriodExpenses =
+      if (hasRealPeriods) {
+        effectiveAllExpenses
+          .filter { PeriodAnalyticsEngine.isDateInPeriod(it.dateIso, activeOpenPeriod) }
+          .sortedWith(compareByDescending<ExpenseEntity> { it.dateIso }.thenByDescending { it.createdAt })
+      } else {
+        applyOptimisticExpenses(monthlyExpenses, optimistic) {
+          it.yearMonth == BengaliFormatters.yearMonthFromDate(filter.todayIso)
+        }
+      }
 
     val categoryCounts = mutableMapOf<Long, Int>()
     effectiveAllExpenses.forEach { exp ->
@@ -2207,21 +2651,44 @@ class ExpenseTrackerViewModel(
       }
     val filteredMonthlyTotal = filteredMonthly.sumOf { it.amount }
 
+    val filteredHomePeriodExpenses =
+      homePeriodExpenses.filter { exp ->
+        val matchesCategory =
+          filter.categoryFilterKey == null ||
+            CategoryCatalog.resolveForExpense(exp.categoryId, exp.category, resolvedCategories).key ==
+              filter.categoryFilterKey
+        val matchesSearch = matchesSearchQuery(exp, filter.searchQuery, resolvedCategories)
+        matchesCategory && matchesSearch
+      }
+    val filteredHomePeriodTotal = filteredHomePeriodExpenses.sumOf { it.amount }
+
     val monthlyTotal = effectiveMonthlyExpenses.sumOf { it.amount }
     val monthlyNeeded = effectiveMonthlyExpenses.filter { it.isNeeded }.sumOf { it.amount }
     val monthlyUnneeded = effectiveMonthlyExpenses.filter { !it.isNeeded }.sumOf { it.amount }
 
     val effectiveBudget =
-      budget
-        ?: securitySlice.userProfile.defaultMonthlyBudget
-          ?.takeIf { it > 0.0 }
-          ?.let { defLimit ->
+      if (hasRealPeriods) {
+        selectedPeriod.effectiveBudget
+          .takeIf { it > 0.0 }
+          ?.let { eff ->
             MonthlyBudgetEntity(
-              yearMonth = filter.selectedYearMonth,
-              limitAmount = defLimit,
-              updatedAt = 0L,
+              yearMonth = BengaliFormatters.yearMonthFromDate(selectedPeriod.startDate),
+              limitAmount = eff,
+              updatedAt = selectedPeriod.closedAt ?: 0L,
             )
           }
+      } else {
+        budget
+          ?: securitySlice.userProfile.defaultMonthlyBudget
+            ?.takeIf { it > 0.0 }
+            ?.let { defLimit ->
+              MonthlyBudgetEntity(
+                yearMonth = filter.selectedYearMonth,
+                limitAmount = defLimit,
+                updatedAt = 0L,
+              )
+            }
+      }
 
     val budgetRatio =
       if (effectiveBudget != null && effectiveBudget.limitAmount > 0.0) {
@@ -2233,6 +2700,36 @@ class ExpenseTrackerViewModel(
       effectiveBudget != null && effectiveBudget.limitAmount > 0.0 && budgetRatio >= 0.80f
     val isExceeded =
       effectiveBudget != null && effectiveBudget.limitAmount > 0.0 && budgetRatio >= 1.0f
+
+    val homePeriodTotal = homePeriodExpenses.sumOf { it.amount }
+    val homePeriodBudget = activeOpenPeriod.effectiveBudget
+    val homePeriodBudgetRatio =
+      if (homePeriodBudget > 0.0) safeRatio(homePeriodTotal, homePeriodBudget) else 0f
+    val homePeriodBudgetWarning80 = homePeriodBudget > 0.0 && homePeriodBudgetRatio >= 0.80f
+    val homePeriodBudgetExceeded = homePeriodBudget > 0.0 && homePeriodBudgetRatio >= 1.0f
+    val homePeriodIncomeTotal =
+      if (hasRealPeriods) {
+        incomeAndRecurringSlice.allIncomes
+          .filter { PeriodAnalyticsEngine.isDateInPeriod(it.dateIso, activeOpenPeriod) }
+          .sumOf { it.amount }
+      } else {
+        val currentYm = BengaliFormatters.yearMonthFromDate(filter.todayIso)
+        incomeAndRecurringSlice.allIncomes
+          .filter { it.yearMonth == currentYm }
+          .sumOf { it.amount }
+      }
+    val homePeriodSavings = homePeriodIncomeTotal - homePeriodTotal
+
+    val homePaceResult =
+      PeriodAnalyticsEngine.computeSalaryCyclePace(
+        effectiveBudget = homePeriodBudget,
+        spent = homePeriodTotal,
+        period = activeOpenPeriod,
+        expectedSalaryDay = periodSlice.expectedSalaryDay,
+        todayIso = filter.todayIso,
+        language = securitySlice.language,
+        hideBalance = periodSlice.isBalanceHidden,
+      )
 
     val categorySummaries =
       if (monthlyTotal > 0.0) {
@@ -2255,8 +2752,12 @@ class ExpenseTrackerViewModel(
     val (pieStartIso, pieEndIso) =
       when (filter.pieChartRange) {
         PieChartDateRange.THIS_MONTH ->
-          BengaliFormatters.startOfMonthIso(filter.selectedYearMonth) to
-            BengaliFormatters.endOfMonthIso(filter.selectedYearMonth)
+          if (hasRealPeriods) {
+            selectedPeriod.startDate to (selectedPeriod.endDate ?: filter.todayIso)
+          } else {
+            BengaliFormatters.startOfMonthIso(filter.selectedYearMonth) to
+              BengaliFormatters.endOfMonthIso(filter.selectedYearMonth)
+          }
         PieChartDateRange.THIS_WEEK ->
           BengaliFormatters.startOfWeekIso(filter.todayIso) to filter.todayIso
         PieChartDateRange.LAST_7_DAYS ->
@@ -2293,8 +2794,12 @@ class ExpenseTrackerViewModel(
 
     val (prevPieStartIso, prevPieEndIso) =
       if (filter.pieChartRange == PieChartDateRange.THIS_MONTH) {
-        val prevYm = BengaliFormatters.shiftYearMonth(filter.selectedYearMonth, -1)
-        BengaliFormatters.startOfMonthIso(prevYm) to BengaliFormatters.endOfMonthIso(prevYm)
+        if (hasRealPeriods && previousPeriod != null) {
+          previousPeriod.startDate to (previousPeriod.endDate ?: BengaliFormatters.shiftDaysIso(selectedPeriod.startDate, -1))
+        } else {
+          val prevYm = BengaliFormatters.shiftYearMonth(filter.selectedYearMonth, -1)
+          BengaliFormatters.startOfMonthIso(prevYm) to BengaliFormatters.endOfMonthIso(prevYm)
+        }
       } else {
         val spanDays = (BengaliFormatters.daysBetweenDates(pieStartIso, pieEndIso) + 1).coerceAtLeast(1)
         val prevEnd = BengaliFormatters.shiftDaysIso(pieStartIso, -1)
@@ -2352,19 +2857,40 @@ class ExpenseTrackerViewModel(
         emptyList()
       }
 
-    val numDays = BengaliFormatters.daysInMonth(filter.selectedYearMonth)
-    val totalsByDay =
-      effectiveMonthlyExpenses
-        .groupBy { it.dateIso.takeLast(2).toIntOrNull() ?: 1 }
-        .mapValues { (_, list) -> list.sumOf { it.amount } }
     val dailyPoints =
-      (1..numDays).map { day ->
-        val dayStr = day.toString().padStart(2, '0')
-        DailySpendingPoint(
-          dayOfMonth = day,
-          dateIso = "${filter.selectedYearMonth}-$dayStr",
-          total = totalsByDay[day] ?: 0.0,
-        )
+      if (hasRealPeriods) {
+        val rangeStart = selectedPeriod.startDate
+        val rangeEnd =
+          selectedPeriod.endDate ?: if (filter.todayIso >= rangeStart) filter.todayIso else rangeStart
+        val totalSpan =
+          (BengaliFormatters.daysBetweenDates(rangeStart, rangeEnd) + 1).coerceIn(1, 45)
+        val totalsByIso =
+          effectiveMonthlyExpenses
+            .groupBy { it.dateIso }
+            .mapValues { (_, list) -> list.sumOf { it.amount } }
+        (0 until totalSpan).map { offset ->
+          val iso = BengaliFormatters.shiftDaysIso(rangeStart, offset)
+          val dayNum = iso.takeLast(2).toIntOrNull() ?: (offset + 1)
+          DailySpendingPoint(
+            dayOfMonth = dayNum,
+            dateIso = iso,
+            total = totalsByIso[iso] ?: 0.0,
+          )
+        }
+      } else {
+        val numDays = BengaliFormatters.daysInMonth(filter.selectedYearMonth)
+        val totalsByDay =
+          effectiveMonthlyExpenses
+            .groupBy { it.dateIso.takeLast(2).toIntOrNull() ?: 1 }
+            .mapValues { (_, list) -> list.sumOf { it.amount } }
+        (1..numDays).map { day ->
+          val dayStr = day.toString().padStart(2, '0')
+          DailySpendingPoint(
+            dayOfMonth = day,
+            dateIso = "${filter.selectedYearMonth}-$dayStr",
+            total = totalsByDay[day] ?: 0.0,
+          )
+        }
       }
 
     val pendingShopping = shoppingItems.filter { !it.isBought }
@@ -2404,7 +2930,13 @@ class ExpenseTrackerViewModel(
       )
 
     val monthlyIncomes =
-      incomeAndRecurringSlice.allIncomes.filter { it.yearMonth == filter.selectedYearMonth }
+      if (hasRealPeriods) {
+        incomeAndRecurringSlice.allIncomes.filter {
+          PeriodAnalyticsEngine.isDateInPeriod(it.dateIso, selectedPeriod)
+        }
+      } else {
+        incomeAndRecurringSlice.allIncomes.filter { it.yearMonth == filter.selectedYearMonth }
+      }
     val monthlyIncomeTotal = monthlyIncomes.sumOf { it.amount }
     val monthlySavings = monthlyIncomeTotal - monthlyTotal
     val monthlySavingsPercent =
@@ -2415,18 +2947,37 @@ class ExpenseTrackerViewModel(
       }
 
     val sixMonthPoints =
-      (5 downTo 0).map { backOffset ->
-        val ym = BengaliFormatters.shiftYearMonth(filter.selectedYearMonth, -backOffset)
-        val incSum =
-          incomeAndRecurringSlice.allIncomes.filter { it.yearMonth == ym }.sumOf { it.amount }
-        val expSum =
-          effectiveAllExpenses.filter { it.yearMonth == ym }.sumOf { it.amount }
-        MonthlyIncomeExpensePoint(
-          yearMonth = ym,
-          monthLabel = BengaliFormatters.formatMonthShort(ym, securitySlice.language),
-          income = incSum,
-          expense = expSum,
-        )
+      if (hasRealPeriods && periodsDesc.size >= 2) {
+        periodsDesc.take(6).reversed().map { p ->
+          val incSum =
+            incomeAndRecurringSlice.allIncomes
+              .filter { PeriodAnalyticsEngine.isDateInPeriod(it.dateIso, p) }
+              .sumOf { it.amount }
+          val expSum =
+            effectiveAllExpenses
+              .filter { PeriodAnalyticsEngine.isDateInPeriod(it.dateIso, p) }
+              .sumOf { it.amount }
+          MonthlyIncomeExpensePoint(
+            yearMonth = BengaliFormatters.yearMonthFromDate(p.startDate),
+            monthLabel = PeriodAnalyticsEngine.formatShortPeriodAxisLabel(p, securitySlice.language),
+            income = incSum,
+            expense = expSum,
+          )
+        }
+      } else {
+        (5 downTo 0).map { backOffset ->
+          val ym = BengaliFormatters.shiftYearMonth(filter.selectedYearMonth, -backOffset)
+          val incSum =
+            incomeAndRecurringSlice.allIncomes.filter { it.yearMonth == ym }.sumOf { it.amount }
+          val expSum =
+            effectiveAllExpenses.filter { it.yearMonth == ym }.sumOf { it.amount }
+          MonthlyIncomeExpensePoint(
+            yearMonth = ym,
+            monthLabel = BengaliFormatters.formatMonthShort(ym, securitySlice.language),
+            income = incSum,
+            expense = expSum,
+          )
+        }
       }
 
     val spentByCatId = mutableMapOf<Long, Double>()
@@ -2451,6 +3002,64 @@ class ExpenseTrackerViewModel(
           compareByDescending<CategoryBudgetProgressItem> { it.budget > 0.0 }
             .thenByDescending { it.spent }
         )
+
+    val periodMetricsList =
+      periodsDesc.map { p ->
+        PeriodAnalyticsEngine.computePeriodMetrics(
+          period = p,
+          allExpenses = effectiveAllExpenses,
+          allIncomes = incomeAndRecurringSlice.allIncomes,
+          language = securitySlice.language,
+        )
+      }
+
+    val periodComparison =
+      PeriodAnalyticsEngine.computePeriodComparison(
+        currentPeriod = selectedPeriod,
+        previousPeriod = previousPeriod,
+        allExpenses = effectiveAllExpenses,
+        allIncomes = incomeAndRecurringSlice.allIncomes,
+        categories = expenseCategoryEntities,
+        language = securitySlice.language,
+      )
+
+    val periodInsights =
+      PeriodAnalyticsEngine.generatePeriodInsights(
+        currentPeriod = selectedPeriod,
+        previousPeriod = previousPeriod,
+        comparison = periodComparison,
+        allExpenses = effectiveAllExpenses,
+        expectedSalaryDay = periodSlice.expectedSalaryDay,
+        todayIso = filter.todayIso,
+        language = securitySlice.language,
+        hideBalance = periodSlice.isBalanceHidden,
+      )
+
+    val yearlyPeriodsSource =
+      if (hasRealPeriods) periodsDesc else listOf(activeOpenPeriod)
+    val yearlyReportSummary =
+      PeriodAnalyticsEngine.computeYearlySummary(
+        periods = yearlyPeriodsSource,
+        allExpenses = effectiveAllExpenses,
+        allIncomes = incomeAndRecurringSlice.allIncomes,
+        categories = expenseCategoryEntities,
+        language = securitySlice.language,
+      )
+
+    val searchResults =
+      PeriodAnalyticsEngine.executeLocalSearch(
+        criteria = periodSlice.searchCriteria,
+        expenses = effectiveAllExpenses,
+        incomes = incomeAndRecurringSlice.allIncomes,
+        currentPeriod = activeOpenPeriod,
+        previousPeriod = if (hasRealPeriods) periodsDesc.getOrNull(1) else null,
+        expenseCategories = expenseCategoryEntities,
+        incomeCategories = incomeCategoryEntities,
+        language = securitySlice.language,
+      )
+
+    val needsFirstSetup =
+      !periodSlice.hasCompletedSetup && !hasRealPeriods
 
     return ExpenseTrackerUiState(
       todayIso = filter.todayIso,
@@ -2538,6 +3147,37 @@ class ExpenseTrackerViewModel(
       totalStoredRecurringRulesCount = incomeAndRecurringSlice.recurringRules.size,
       newIncomeDraft = incomeAndRecurringSlice.newIncomeDraft,
       editIncomeDrafts = incomeAndRecurringSlice.editIncomeDrafts,
+      allPeriods = periodsDesc,
+      activeOpenPeriod = activeOpenPeriod,
+      selectedPeriod = selectedPeriod,
+      previousPeriod = previousPeriod,
+      canSelectPrevPeriod = canSelectPrevPeriod,
+      canSelectNextPeriod = canSelectNextPeriod,
+      activePeriodLabel = activePeriodLabel,
+      selectedPeriodLabel = selectedPeriodLabel,
+      hasCompletedPeriodSetup = periodSlice.hasCompletedSetup,
+      needsFirstPeriodSetup = needsFirstSetup,
+      expectedSalaryDay = periodSlice.expectedSalaryDay,
+      homePeriodExpenses = homePeriodExpenses,
+      filteredHomePeriodExpenses = filteredHomePeriodExpenses,
+      filteredHomePeriodTotal = filteredHomePeriodTotal,
+      homePeriodTotal = homePeriodTotal,
+      homePeriodIncomeTotal = homePeriodIncomeTotal,
+      homePeriodSavings = homePeriodSavings,
+      homePeriodBudget = homePeriodBudget,
+      homePeriodBudgetRatio = homePeriodBudgetRatio,
+      homePeriodBudgetWarning80 = homePeriodBudgetWarning80,
+      homePeriodBudgetExceeded = homePeriodBudgetExceeded,
+      homePaceResult = homePaceResult,
+      isBalanceHidden = periodSlice.isBalanceHidden,
+      startWithBalanceHidden = periodSlice.startWithBalanceHidden,
+      periodMetricsList = periodMetricsList,
+      periodComparison = periodComparison,
+      periodInsights = periodInsights,
+      yearlyReportSummary = yearlyReportSummary,
+      searchCriteria = periodSlice.searchCriteria,
+      searchResults = searchResults,
+      pendingUndoMergeConfirmation = periodSlice.pendingUndoMergeConfirmation,
     )
   }
 
@@ -2547,6 +3187,7 @@ class ExpenseTrackerViewModel(
     context: Context,
     yearMonth: String,
     includeExpenseList: Boolean,
+    periodIdOverride: Long? = null,
   ) {
     if (_pdfReportState.value is PdfReportUiState.Generating) return
     _pdfReportState.value = PdfReportUiState.Generating
@@ -2564,15 +3205,35 @@ class ExpenseTrackerViewModel(
             val categories = allCats.filter { !it.isIncome }
             val incomeCategories = allCats.filter { it.isIncome }
             val allExpenses = repository.getAllExpensesSnapshot()
+            val allIncomes = repository.getAllIncomesSnapshot()
+            val allPeriods = repository.getAllPeriodsSnapshot()
+            val targetPeriod =
+              if (allPeriods.isNotEmpty()) {
+                allPeriods.firstOrNull { it.id == (periodIdOverride ?: latestSelectedPeriod.id) }
+                  ?: allPeriods.firstOrNull { it.isOpen }
+                  ?: allPeriods.first()
+              } else null
+
             val monthExpenses =
-              allExpenses
-                .filter { it.yearMonth == yearMonth }
-                .sortedWith(compareBy<ExpenseEntity> { it.dateIso }.thenBy { it.createdAt })
+              if (targetPeriod != null) {
+                allExpenses
+                  .filter { PeriodAnalyticsEngine.isDateInPeriod(it.dateIso, targetPeriod) }
+                  .sortedWith(compareBy<ExpenseEntity> { it.dateIso }.thenBy { it.createdAt })
+              } else {
+                allExpenses
+                  .filter { it.yearMonth == yearMonth }
+                  .sortedWith(compareBy<ExpenseEntity> { it.dateIso }.thenBy { it.createdAt })
+              }
             val monthIncomes =
-              repository
-                .getAllIncomesSnapshot()
-                .filter { it.yearMonth == yearMonth }
-                .sortedWith(compareBy<IncomeEntity> { it.dateIso }.thenBy { it.createdAt })
+              if (targetPeriod != null) {
+                allIncomes
+                  .filter { PeriodAnalyticsEngine.isDateInPeriod(it.dateIso, targetPeriod) }
+                  .sortedWith(compareBy<IncomeEntity> { it.dateIso }.thenBy { it.createdAt })
+              } else {
+                allIncomes
+                  .filter { it.yearMonth == yearMonth }
+                  .sortedWith(compareBy<IncomeEntity> { it.dateIso }.thenBy { it.createdAt })
+              }
             val monthlyIncomeTotal = monthIncomes.sumOf { it.amount }
 
             val monthlyTotal = monthExpenses.sumOf { it.amount }
@@ -2582,19 +3243,60 @@ class ExpenseTrackerViewModel(
             val profile = preferencesRepository.userProfile.first()
             val budgets = repository.getAllBudgetsSnapshot()
             val monthBudget =
-              budgets.firstOrNull { it.yearMonth == yearMonth }
-                ?: profile.defaultMonthlyBudget
-                  ?.takeIf { it > 0.0 }
-                  ?.let { defLimit ->
+              if (targetPeriod != null) {
+                targetPeriod.effectiveBudget
+                  .takeIf { it > 0.0 }
+                  ?.let { eff ->
                     MonthlyBudgetEntity(
-                      yearMonth = yearMonth,
-                      limitAmount = defLimit,
-                      updatedAt = 0L,
+                      yearMonth = BengaliFormatters.yearMonthFromDate(targetPeriod.startDate),
+                      limitAmount = eff,
+                      updatedAt = targetPeriod.closedAt ?: 0L,
                     )
                   }
+              } else {
+                budgets.firstOrNull { it.yearMonth == yearMonth }
+                  ?: profile.defaultMonthlyBudget
+                    ?.takeIf { it > 0.0 }
+                    ?.let { defLimit ->
+                      MonthlyBudgetEntity(
+                        yearMonth = yearMonth,
+                        limitAmount = defLimit,
+                        updatedAt = 0L,
+                      )
+                    }
+              }
 
-            val numDays = BengaliFormatters.daysInMonth(yearMonth).coerceAtLeast(1)
-            val dailyAvg = monthlyTotal / numDays.toDouble()
+            val todayIso = BengaliFormatters.currentDateIso()
+            val dailyPoints =
+              if (targetPeriod != null) {
+                val endIso =
+                  targetPeriod.endDate ?: if (todayIso >= targetPeriod.startDate) todayIso else targetPeriod.startDate
+                val span = (BengaliFormatters.daysBetweenDates(targetPeriod.startDate, endIso) + 1).coerceIn(1, 45)
+                val byDate = monthExpenses.groupBy { it.dateIso }.mapValues { (_, l) -> l.sumOf { it.amount } }
+                (0 until span).map { off ->
+                  val iso = BengaliFormatters.shiftDaysIso(targetPeriod.startDate, off)
+                  DailySpendingPoint(
+                    dayOfMonth = iso.takeLast(2).toIntOrNull() ?: (off + 1),
+                    dateIso = iso,
+                    total = byDate[iso] ?: 0.0,
+                  )
+                }
+              } else {
+                val numDays = BengaliFormatters.daysInMonth(yearMonth).coerceAtLeast(1)
+                val totalsByDay =
+                  monthExpenses
+                    .groupBy { it.dateIso.takeLast(2).toIntOrNull() ?: 1 }
+                    .mapValues { (_, list) -> list.sumOf { it.amount } }
+                (1..numDays).map { day ->
+                  val dayStr = day.toString().padStart(2, '0')
+                  DailySpendingPoint(
+                    dayOfMonth = day,
+                    dateIso = "$yearMonth-$dayStr",
+                    total = totalsByDay[day] ?: 0.0,
+                  )
+                }
+              }
+            val dailyAvg = monthlyTotal / dailyPoints.size.coerceAtLeast(1).toDouble()
 
             val catSummaries =
               if (monthlyTotal > 0.0) {
@@ -2657,27 +3359,19 @@ class ExpenseTrackerViewModel(
                 emptyList()
               }
 
-            val totalsByDay =
-              monthExpenses
-                .groupBy { it.dateIso.takeLast(2).toIntOrNull() ?: 1 }
-                .mapValues { (_, list) -> list.sumOf { it.amount } }
-            val dailyPoints =
-              (1..numDays).map { day ->
-                val dayStr = day.toString().padStart(2, '0')
-                DailySpendingPoint(
-                  dayOfMonth = day,
-                  dateIso = "$yearMonth-$dayStr",
-                  total = totalsByDay[day] ?: 0.0,
-                )
-              }
+            val periodLabel =
+              targetPeriod?.let {
+                PeriodAnalyticsEngine.formatPeriodRangeLabel(it.startDate, it.endDate, lang)
+              } ?: ""
 
             MonthlyPdfGenerator.generate(
               context = appCtx,
               input =
                 MonthlyPdfReportInput(
-                  yearMonth = yearMonth,
+                  yearMonth = targetPeriod?.let { BengaliFormatters.yearMonthFromDate(it.startDate) }
+                    ?: yearMonth,
                   profileName = profile.name,
-                  generatedDateIso = BengaliFormatters.currentDateIso(),
+                  generatedDateIso = todayIso,
                   language = lang,
                   monthlyTotal = monthlyTotal,
                   monthlyNeededTotal = monthlyNeeded,
@@ -2696,6 +3390,10 @@ class ExpenseTrackerViewModel(
                   monthlySavings = monthlyIncomeTotal - monthlyTotal,
                   incomes = monthIncomes,
                   incomeCategories = incomeCategories,
+                  periodLabel = periodLabel,
+                  carryOverAmount = targetPeriod?.carryOver ?: 0.0,
+                  fileKeyOverride =
+                    targetPeriod?.let { "Period_${it.startDate}_${it.endDate ?: "open"}" },
                 ),
             )
           }
@@ -2713,6 +3411,59 @@ class ExpenseTrackerViewModel(
 
   fun resetPdfReportState() {
     _pdfReportState.value = PdfReportUiState.Idle
+  }
+
+  fun generateYearlyPdfReport(context: Context) {
+    if (_yearlyPdfReportState.value is PdfReportUiState.Generating) return
+    _yearlyPdfReportState.value = PdfReportUiState.Generating
+    val appCtx = context.applicationContext
+    viewModelScope.launch(safeExceptionHandler) {
+      val lang = latestLanguage
+      val result =
+        withContext(Dispatchers.IO) {
+          runCatching {
+            val todayIso = BengaliFormatters.currentDateIso()
+            val profile = preferencesRepository.userProfile.first()
+            val periods = repository.getAllPeriodsSnapshot()
+            val expenses = repository.getAllExpensesSnapshot()
+            val incomes = repository.getAllIncomesSnapshot()
+            val cats = repository.getAllCategoriesSnapshot().filter { !it.isIncome }
+            val periodSource =
+              if (periods.isNotEmpty()) periods
+              else listOf(PeriodAnalyticsEngine.fallbackOpenPeriod(todayIso, profile.defaultMonthlyBudget ?: 0.0))
+            val summary =
+              PeriodAnalyticsEngine.computeYearlySummary(
+                periods = periodSource,
+                allExpenses = expenses,
+                allIncomes = incomes,
+                categories = cats,
+                language = lang,
+              )
+            MonthlyPdfGenerator.generateYearlyPdf(
+              context = appCtx,
+              input =
+                YearlyPdfReportInput(
+                  generatedDateIso = todayIso,
+                  profileName = profile.name,
+                  language = lang,
+                  summary = summary,
+                ),
+            )
+          }
+        }
+      result
+        .onSuccess { pdfResult -> _yearlyPdfReportState.value = PdfReportUiState.Ready(pdfResult) }
+        .onFailure { err ->
+          val fallbackErr =
+            if (lang == AppLanguage.ENGLISH) "Could not generate Yearly PDF."
+            else "বার্ষিক PDF তৈরি করা যায়নি।"
+          _yearlyPdfReportState.value = PdfReportUiState.Error(err.message ?: fallbackErr)
+        }
+    }
+  }
+
+  fun resetYearlyPdfReportState() {
+    _yearlyPdfReportState.value = PdfReportUiState.Idle
   }
 
   fun notifySnackbarMessage(message: String) {
@@ -3035,6 +3786,17 @@ class ExpenseTrackerViewModel(
     val categoryBudgetAlertsEnabled: Boolean,
     val newIncomeDraft: IncomeDraft?,
     val editIncomeDrafts: Map<Long, IncomeDraft>,
+  )
+
+  private data class PeriodAndSearchSlice(
+    val periods: List<PeriodEntity>,
+    val hasCompletedSetup: Boolean,
+    val expectedSalaryDay: Int?,
+    val startWithBalanceHidden: Boolean,
+    val selectedPeriodId: Long?,
+    val isBalanceHidden: Boolean,
+    val searchCriteria: SearchCriteria,
+    val pendingUndoMergeConfirmation: UndoClosePeriodResult.NeedsMergeConfirmation?,
   )
 
   private data class SuggestionsAndCategoriesSlice(

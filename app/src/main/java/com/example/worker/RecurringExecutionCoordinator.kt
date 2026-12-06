@@ -8,6 +8,7 @@ import com.example.data.ExpenseEntity
 import com.example.data.ExpenseRepository
 import com.example.ui.theme.AppLanguage
 import com.example.util.BengaliFormatters
+import com.example.util.PeriodAnalyticsEngine
 import com.example.util.RecurringScheduleEngine
 import com.example.util.ReminderNotificationHelper
 import kotlinx.coroutines.flow.first
@@ -106,23 +107,52 @@ object RecurringExecutionCoordinator {
         }
       }
 
+      val allPeriods = repo.getAllPeriodsSnapshot()
+
       if (alertsEnabled && affectedCategoryMonths.isNotEmpty()) {
         val allExpenses = repo.getAllExpensesSnapshot()
         for ((catId, ym) in affectedCategoryMonths) {
           val catItem = categoryItems.firstOrNull { !it.isIncome && it.id == catId } ?: continue
           val budget = catItem.monthlyBudget ?: continue
           if (budget <= 0.0) continue
-          val spent =
-            allExpenses
-              .filter {
-                it.yearMonth == ym &&
-                  (it.categoryId == catId ||
-                    (it.categoryId <= 0L && it.category.equals(catItem.key, ignoreCase = true)))
-              }
-              .sumOf { it.amount }
+
+          val matchingPeriod =
+            if (allPeriods.isNotEmpty()) {
+              allPeriods.firstOrNull { it.isOpen }
+            } else null
+
+          val (spent, alertScopeKey, periodLabel) =
+            if (matchingPeriod != null) {
+              val periodSpent =
+                allExpenses
+                  .filter {
+                    PeriodAnalyticsEngine.isDateInPeriod(it.dateIso, matchingPeriod) &&
+                      (it.categoryId == catId ||
+                        (it.categoryId <= 0L && it.category.equals(catItem.key, ignoreCase = true)))
+                  }
+                  .sumOf { it.amount }
+              val pLabel =
+                PeriodAnalyticsEngine.formatPeriodRangeLabel(
+                  matchingPeriod.startDate,
+                  matchingPeriod.endDate,
+                  language,
+                )
+              Triple(periodSpent, "period_${matchingPeriod.id}", pLabel)
+            } else {
+              val monthSpent =
+                allExpenses
+                  .filter {
+                    it.yearMonth == ym &&
+                      (it.categoryId == catId ||
+                        (it.categoryId <= 0L && it.category.equals(catItem.key, ignoreCase = true)))
+                  }
+                  .sumOf { it.amount }
+              Triple(monthSpent, ym, "")
+            }
+
           val ratio = spent / budget
           if (ratio >= 1.0) {
-            val alertKey = "$ym|$catId|100"
+            val alertKey = "$alertScopeKey|$catId|100"
             if (prefs.markCategoryBudgetAlertTriggered(alertKey)) {
               ReminderNotificationHelper.showCategoryBudgetAlertNotification(
                 context = appCtx,
@@ -133,10 +163,11 @@ object RecurringExecutionCoordinator {
                 yearMonth = ym,
                 categoryId = catId,
                 language = language,
+                periodLabel = periodLabel,
               )
             }
           } else if (ratio >= 0.80) {
-            val alertKey = "$ym|$catId|80"
+            val alertKey = "$alertScopeKey|$catId|80"
             if (prefs.markCategoryBudgetAlertTriggered(alertKey)) {
               ReminderNotificationHelper.showCategoryBudgetAlertNotification(
                 context = appCtx,
@@ -147,10 +178,31 @@ object RecurringExecutionCoordinator {
                 yearMonth = ym,
                 categoryId = catId,
                 language = language,
+                periodLabel = periodLabel,
               )
             }
           }
         }
+      }
+
+      // Salary day close-period reminder (sent once per open period & expected salary date)
+      val openPeriod = allPeriods.firstOrNull { it.isOpen }
+      val expectedSalaryDay = runCatching { prefs.expectedSalaryDay.first() }.getOrNull()
+      val lastRemindedKey = runCatching { prefs.lastSalaryReminderPeriodKey.first() }.getOrNull()
+      val (salaryDue, reminderKey) =
+        PeriodAnalyticsEngine.isSalaryReminderDue(
+          openPeriod = openPeriod,
+          expectedSalaryDay = expectedSalaryDay,
+          todayIso = todayIso,
+          lastSentKey = lastRemindedKey,
+        )
+      if (salaryDue && openPeriod != null && reminderKey != null) {
+        ReminderNotificationHelper.showSalaryDayClosePeriodNotification(
+          context = appCtx,
+          openPeriod = openPeriod,
+          language = language,
+        )
+        prefs.markSalaryReminderSent(reminderKey)
       }
 
       RecurringRunSummary(createdExpenseIds = createdIds, remindedRuleIds = remindedIds)

@@ -74,6 +74,54 @@ interface ExpenseDao {
   @Query("DELETE FROM expenses WHERE recurringRuleId = :ruleId AND isAutoCreated = 1")
   suspend fun deleteAutoCreatedByRuleId(ruleId: Long)
 
+  @Query(
+    """
+    SELECT * FROM expenses
+    WHERE dateIso >= :startDate AND (:endDate IS NULL OR dateIso <= :endDate)
+    ORDER BY dateIso DESC, createdAt DESC
+    """
+  )
+  fun observeExpensesInDateRange(startDate: String, endDate: String?): Flow<List<ExpenseEntity>>
+
+  @Query(
+    """
+    SELECT * FROM expenses
+    WHERE dateIso >= :startDate AND (:endDate IS NULL OR dateIso <= :endDate)
+    ORDER BY dateIso DESC, createdAt DESC
+    """
+  )
+  suspend fun getExpensesInDateRangeSnapshot(
+    startDate: String,
+    endDate: String?,
+  ): List<ExpenseEntity>
+
+  @Query(
+    """
+    SELECT COUNT(*) FROM expenses
+    WHERE dateIso >= :startDate AND (:endDate IS NULL OR dateIso <= :endDate)
+    """
+  )
+  suspend fun countExpensesInDateRange(startDate: String, endDate: String?): Int
+
+  @Query(
+    """
+    SELECT * FROM expenses
+    WHERE (:startDate IS NULL OR dateIso >= :startDate)
+      AND (:endDate IS NULL OR dateIso <= :endDate)
+      AND (:minAmount IS NULL OR amount >= :minAmount)
+      AND (:maxAmount IS NULL OR amount <= :maxAmount)
+      AND (:isNeeded IS NULL OR isNeeded = :isNeeded)
+    ORDER BY dateIso DESC, createdAt DESC
+    """
+  )
+  suspend fun queryExpensesForSearch(
+    startDate: String?,
+    endDate: String?,
+    minAmount: Double?,
+    maxAmount: Double?,
+    isNeeded: Boolean?,
+  ): List<ExpenseEntity>
+
   @Query("DELETE FROM expenses")
   suspend fun clearAllExpenses()
 }

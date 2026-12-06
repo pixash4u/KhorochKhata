@@ -95,6 +95,8 @@ fun BudgetProgressCard(
   isExceeded: Boolean,
   onSetOrEditBudget: () -> Unit,
   modifier: Modifier = Modifier,
+  periodLabelOverride: String? = null,
+  hideBalance: Boolean = false,
 ) {
   val semantic = LocalSemanticColors.current
   val strings = LocalAppStrings.current
@@ -146,7 +148,7 @@ fun BudgetProgressCard(
         Column(modifier = Modifier.weight(1f)) {
           Text(
             text =
-              "${strings.monthlyBudgetPrefix} (${BengaliFormatters.formatBengaliMonthYear(yearMonth, lang)})",
+              "${strings.monthlyBudgetPrefix} (${periodLabelOverride?.takeIf { it.isNotBlank() } ?: BengaliFormatters.formatBengaliMonthYear(yearMonth, lang)})",
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
           )
@@ -154,9 +156,9 @@ fun BudgetProgressCard(
             val remaining = budget.limitAmount - monthlyTotal
             val statusText =
               if (remaining >= 0) {
-                "${strings.remainingLabel} ${BengaliFormatters.formatTaka(remaining, language = lang)}"
+                "${strings.remainingLabel} ${BengaliFormatters.formatTakaMasked(remaining, hideBalance, language = lang)}"
               } else {
-                "${strings.overBudgetLabel} ${BengaliFormatters.formatTaka(-remaining, language = lang)}"
+                "${strings.overBudgetLabel} ${BengaliFormatters.formatTakaMasked(-remaining, hideBalance, language = lang)}"
               }
             Text(
               text = statusText,
@@ -201,7 +203,7 @@ fun BudgetProgressCard(
         ) {
           Text(
             text =
-              "${BengaliFormatters.formatTaka(monthlyTotal, language = lang)} / ${BengaliFormatters.formatTaka(budget.limitAmount, language = lang)}",
+              "${BengaliFormatters.formatTakaMasked(monthlyTotal, hideBalance, language = lang)} / ${BengaliFormatters.formatTakaMasked(budget.limitAmount, hideBalance, language = lang)}",
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface,
           )
@@ -265,6 +267,7 @@ fun NeededVsUnneededCard(
   neededTotal: Double,
   unneededTotal: Double,
   modifier: Modifier = Modifier,
+  hideBalance: Boolean = false,
 ) {
   val semantic = LocalSemanticColors.current
   val strings = LocalAppStrings.current
@@ -334,6 +337,7 @@ fun NeededVsUnneededCard(
             else BengaliFormatters.formatPercentBengali(0f, lang),
           containerColor = semantic.neededContainer,
           contentColor = semantic.neededContent,
+          hideBalance = hideBalance,
           modifier = Modifier.weight(1f),
         )
         ComparisonTile(
@@ -344,6 +348,7 @@ fun NeededVsUnneededCard(
             else BengaliFormatters.formatPercentBengali(0f, lang),
           containerColor = semantic.unneededContainer,
           contentColor = semantic.unneededContent,
+          hideBalance = hideBalance,
           modifier = Modifier.weight(1f),
         )
       }
@@ -358,6 +363,7 @@ private fun ComparisonTile(
   percentText: String,
   containerColor: Color,
   contentColor: Color,
+  hideBalance: Boolean,
   modifier: Modifier = Modifier,
 ) {
   val lang = LocalAppLanguage.current
@@ -386,7 +392,7 @@ private fun ComparisonTile(
       }
       Spacer(modifier = Modifier.height(4.dp))
       Text(
-        text = BengaliFormatters.formatTaka(amount, language = lang),
+        text = BengaliFormatters.formatTakaMasked(amount, hideBalance, language = lang),
         style = MaterialTheme.typography.titleLarge,
         fontWeight = FontWeight.Bold,
         color = contentColor,
@@ -408,6 +414,7 @@ fun CategoryPieChartCard(
   onSelectRange: (PieChartDateRange) -> Unit,
   onSelectCustomRange: (String, String) -> Unit,
   modifier: Modifier = Modifier,
+  hideBalance: Boolean = false,
 ) {
   val strings = LocalAppStrings.current
   val lang = LocalAppLanguage.current
@@ -663,7 +670,7 @@ fun CategoryPieChartCard(
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-              text = BengaliFormatters.formatTaka(totalAmount, language = lang),
+              text = BengaliFormatters.formatTakaMasked(totalAmount, hideBalance, language = lang),
               style = MaterialTheme.typography.titleLarge,
               fontWeight = FontWeight.Bold,
               color = MaterialTheme.colorScheme.onSurface,
@@ -706,7 +713,7 @@ fun CategoryPieChartCard(
               )
               Spacer(modifier = Modifier.width(12.dp))
               Text(
-                text = BengaliFormatters.formatTaka(item.total, language = lang),
+                text = BengaliFormatters.formatTakaMasked(item.total, hideBalance, language = lang),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -772,6 +779,7 @@ fun CategoryPieChartCard(
 fun PlaceTopSpendingCard(
   places: List<PlaceSummary>,
   modifier: Modifier = Modifier,
+  hideBalance: Boolean = false,
 ) {
   val strings = LocalAppStrings.current
   val lang = LocalAppLanguage.current
@@ -841,7 +849,7 @@ fun PlaceTopSpendingCard(
                   )
                 }
                 Text(
-                  text = BengaliFormatters.formatTaka(item.total, language = lang),
+                  text = BengaliFormatters.formatTakaMasked(item.total, hideBalance, language = lang),
                   style = MaterialTheme.typography.titleSmall,
                   fontWeight = FontWeight.Bold,
                   color = MaterialTheme.colorScheme.onSurface,
@@ -867,6 +875,7 @@ fun PlaceTopSpendingCard(
 fun TopPurchasedItemsCard(
   items: List<ItemPurchaseSummary>,
   modifier: Modifier = Modifier,
+  hideBalance: Boolean = false,
 ) {
   val strings = LocalAppStrings.current
   val lang = LocalAppLanguage.current
@@ -936,7 +945,7 @@ fun TopPurchasedItemsCard(
                   )
                 }
                 Text(
-                  text = BengaliFormatters.formatTaka(item.total, language = lang),
+                  text = BengaliFormatters.formatTakaMasked(item.total, hideBalance, language = lang),
                   style = MaterialTheme.typography.titleSmall,
                   fontWeight = FontWeight.Bold,
                   color = MaterialTheme.colorScheme.onSurface,
@@ -962,6 +971,7 @@ fun TopPurchasedItemsCard(
 fun DailySpendingBarChartCard(
   dailyPoints: List<DailySpendingPoint>,
   modifier: Modifier = Modifier,
+  hideBalance: Boolean = false,
 ) {
   val strings = LocalAppStrings.current
   val lang = LocalAppLanguage.current
@@ -1000,7 +1010,7 @@ fun DailySpendingBarChartCard(
         )
         if (maxDaily > 0.0) {
           Text(
-            text = "${strings.avgPrefix} ${BengaliFormatters.formatTaka(avgDaily, language = lang)}",
+            text = "${strings.avgPrefix} ${BengaliFormatters.formatTakaMasked(avgDaily, hideBalance, language = lang)}",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.secondary,
             fontWeight = FontWeight.SemiBold,
@@ -1038,7 +1048,7 @@ fun DailySpendingBarChartCard(
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
               )
               Text(
-                text = BengaliFormatters.formatTaka(selectedPoint.total, language = lang),
+                text = BengaliFormatters.formatTakaMasked(selectedPoint.total, hideBalance, language = lang),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -1145,6 +1155,7 @@ fun DailySpendingBarChartCard(
 fun SixMonthIncomeExpenseChartCard(
   points: List<MonthlyIncomeExpensePoint>,
   modifier: Modifier = Modifier,
+  hideBalance: Boolean = false,
 ) {
   val strings = LocalAppStrings.current
   val lang = LocalAppLanguage.current
@@ -1218,14 +1229,14 @@ fun SixMonthIncomeExpenseChartCard(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
               Text(
                 text =
-                  "${strings.incomeLegendLabel}: ${BengaliFormatters.formatTaka(selected.income, language = lang)}",
+                  "${strings.incomeLegendLabel}: ${BengaliFormatters.formatTakaMasked(selected.income, hideBalance, language = lang)}",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
                 color = semantic.neededContent,
               )
               Text(
                 text =
-                  "${strings.expenseLegendLabel}: ${BengaliFormatters.formatTaka(selected.expense, language = lang)}",
+                  "${strings.expenseLegendLabel}: ${BengaliFormatters.formatTakaMasked(selected.expense, hideBalance, language = lang)}",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
                 color = semantic.unneededContent,
@@ -1358,6 +1369,7 @@ fun CategoryBudgetProgressCard(
   items: List<CategoryBudgetProgressItem>,
   onCategoryClick: (CategoryBudgetProgressItem) -> Unit,
   modifier: Modifier = Modifier,
+  hideBalance: Boolean = false,
 ) {
   val strings = LocalAppStrings.current
   val lang = LocalAppLanguage.current
@@ -1432,7 +1444,7 @@ fun CategoryBudgetProgressCard(
             if (hasBudget) {
               Text(
                 text =
-                  "${BengaliFormatters.formatTaka(item.spent, language = lang)} / ${BengaliFormatters.formatTaka(item.budget, language = lang)}",
+                  "${BengaliFormatters.formatTakaMasked(item.spent, hideBalance, language = lang)} / ${BengaliFormatters.formatTakaMasked(item.budget, hideBalance, language = lang)}",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -1453,7 +1465,7 @@ fun CategoryBudgetProgressCard(
               Text(
                 text =
                   if (item.spent > 0.0) {
-                    "${BengaliFormatters.formatTaka(item.spent, language = lang)} · ${strings.categoryBudgetSetHint}"
+                    "${BengaliFormatters.formatTakaMasked(item.spent, hideBalance, language = lang)} · ${strings.categoryBudgetSetHint}"
                   } else {
                     strings.categoryBudgetSetHint
                   },

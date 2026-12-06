@@ -2,7 +2,20 @@ package com.example.data
 
 import androidx.room.withTransaction
 import com.example.util.BengaliFormatters
+import com.example.util.PeriodAnalyticsEngine
 import kotlinx.coroutines.flow.Flow
+
+sealed class UndoClosePeriodResult {
+  data object Success : UndoClosePeriodResult()
+
+  data class NeedsMergeConfirmation(
+    val entriesInOpenPeriod: Int,
+    val closedPeriodStart: String,
+    val openPeriodStart: String,
+  ) : UndoClosePeriodResult()
+
+  data object NoClosedPeriodFound : UndoClosePeriodResult()
+}
 
 class ExpenseRepository(private val database: AppDatabase) {
   private val expenseDao = database.expenseDao()
@@ -12,6 +25,7 @@ class ExpenseRepository(private val database: AppDatabase) {
   private val categoryDao = database.categoryDao()
   private val incomeDao = database.incomeDao()
   private val recurringRuleDao = database.recurringRuleDao()
+  private val periodDao = database.periodDao()
 
   fun observeExpensesByMonth(yearMonth: String): Flow<List<ExpenseEntity>> =
     expenseDao.observeExpensesByMonth(yearMonth)
@@ -509,6 +523,206 @@ class ExpenseRepository(private val database: AppDatabase) {
     incomeDao.deleteIncome(income)
   }
 
+  // ==================== Salary-Cycle Periods ====================
+
+  fun observeAllPeriods(): Flow<List<PeriodEntity>> = periodDao.observeAllPeriods()
+
+  fun observeOpenPeriod(): Flow<PeriodEntity?> = periodDao.observeOpenPeriod()
+
+  suspend fun getAllPeriodsSnapshot(): List<PeriodEntity> = periodDao.getAllPeriodsSnapshot()
+
+  suspend fun getOpenPeriodSnapshot(): PeriodEntity? = periodDao.getOpenPeriodSnapshot()
+
+  suspend fun getPeriodById(id: Long): PeriodEntity? = periodDao.getPeriodById(id)
+
+  suspend fun completeInitialPeriodSetupTransaction(
+    initialStartDate: String,
+    initialBudget: Double,
+    fallbackDefaultBudget: Double?,
+  ): PeriodEntity {
+    return database.withTransaction {
+      val existingPeriods = periodDao.getAllPeriodsSnapshot()
+      if (existingPeriods.isNotEmpty()) {
+        val open = existingPeriods.firstOrNull { it.isOpen }
+        if (open != null) return@withTransaction open
+      }
+      val existingExpenses = expenseDao.getAllExpensesSnapshot()
+      val existingIncomes = incomeDao.getAllIncomesSnapshot()
+      val legacyBudgets = budgetDao.getAllBudgetsSnapshot()
+      val periodsToCreate =
+        PeriodAnalyticsEngine.buildBackfillPeriodsForHistory(
+          initialStartDate = initialStartDate,
+          initialBudget = initialBudget,
+          existingExpenses = existingExpenses,
+          existingIncomes = existingIncomes,
+          legacyBudgets = legacyBudgets,
+          fallbackDefaultBudget = fallbackDefaultBudget,
+        )
+      periodDao.clearAllPeriods()
+      periodDao.insertAllPeriods(periodsToCreate)
+      periodDao.getOpenPeriodSnapshot() ?: periodsToCreate.last()
+    }
+  }
+
+  suspend fun closeCurrentPeriodTransaction(
+    closingDateIso: String,
+    nextPeriodBudget: Double,
+    carryOverRemaining: Boolean,
+    defaultFallbackBudget: Double = 0.0,
+  ): PeriodEntity? {
+    return database.withTransaction {
+      val open =
+        periodDao.getOpenPeriodSnapshot()
+          ?: PeriodEntity(
+            id = 0L,
+            startDate =
+              BengaliFormatters.startOfMonthIso(
+                BengaliFormatters.yearMonthFromDate(closingDateIso)
+              ),
+            endDate = null,
+            budget = defaultFallbackBudget.coerceAtLeast(0.0),
+            carryOver = 0.0,
+            closedAt = null,
+          ).let { fallback ->
+            val newId = periodDao.insertPeriod(fallback)
+            fallback.copy(id = newId)
+          }
+
+      if (closingDateIso < open.startDate) {
+        return@withTransaction null
+      }
+
+      val carryOverAmount =
+        if (carryOverRemaining) {
+          val spentInOpen =
+            expenseDao
+              .getExpensesInDateRangeSnapshot(open.startDate, closingDateIso)
+              .sumOf { it.amount }
+          (open.effectiveBudget - spentInOpen).coerceAtLeast(0.0)
+        } else {
+          0.0
+        }
+
+      val nowMillis = System.currentTimeMillis()
+      periodDao.updatePeriod(
+        open.copy(
+          endDate = closingDateIso,
+          closedAt = nowMillis,
+        )
+      )
+      val nextStart = BengaliFormatters.shiftDaysIso(closingDateIso, 1)
+      val nextPeriod =
+        PeriodEntity(
+          id = 0L,
+          startDate = nextStart,
+          endDate = null,
+          budget = nextPeriodBudget.coerceAtLeast(0.0),
+          carryOver = carryOverAmount,
+          closedAt = null,
+        )
+      val nextId = periodDao.insertPeriod(nextPeriod)
+      nextPeriod.copy(id = nextId)
+    }
+  }
+
+  suspend fun undoLastClosedPeriodTransaction(
+    mergeIfCurrentHasEntries: Boolean = false,
+  ): UndoClosePeriodResult {
+    return database.withTransaction {
+      val currentOpen = periodDao.getOpenPeriodSnapshot()
+      val lastClosed =
+        periodDao.getMostRecentClosedPeriod() ?: return@withTransaction UndoClosePeriodResult.NoClosedPeriodFound
+
+      if (currentOpen != null) {
+        val entriesInOpen =
+          expenseDao.countExpensesInDateRange(currentOpen.startDate, null) +
+            incomeDao.countIncomesInDateRange(currentOpen.startDate, null)
+        if (entriesInOpen > 0 && !mergeIfCurrentHasEntries) {
+          return@withTransaction UndoClosePeriodResult.NeedsMergeConfirmation(
+            entriesInOpenPeriod = entriesInOpen,
+            closedPeriodStart = lastClosed.startDate,
+            openPeriodStart = currentOpen.startDate,
+          )
+        }
+        periodDao.deletePeriodById(currentOpen.id)
+      }
+
+      periodDao.updatePeriod(
+        lastClosed.copy(
+          endDate = null,
+          closedAt = null,
+        )
+      )
+      UndoClosePeriodResult.Success
+    }
+  }
+
+  suspend fun updatePeriodBoundariesTransaction(
+    periodId: Long,
+    newStartDate: String?,
+    newEndDate: String?,
+  ): Boolean {
+    return database.withTransaction {
+      val allAsc = periodDao.getAllPeriodsSnapshot().sortedBy { it.startDate }
+      val idx = allAsc.indexOfFirst { it.id == periodId }
+      if (idx < 0) return@withTransaction false
+
+      val target = allAsc[idx]
+      val prev = allAsc.getOrNull(idx - 1)
+      val next = allAsc.getOrNull(idx + 1)
+
+      val resolvedStart = newStartDate?.trim()?.takeIf { it.isNotBlank() } ?: target.startDate
+      val resolvedEnd =
+        if (target.isOpen) null
+        else newEndDate?.trim()?.takeIf { it.isNotBlank() } ?: target.endDate
+
+      if (resolvedEnd != null && resolvedStart > resolvedEnd) return@withTransaction false
+
+      if (prev != null) {
+        val prevNewEnd = BengaliFormatters.shiftDaysIso(resolvedStart, -1)
+        if (prev.startDate > prevNewEnd) return@withTransaction false
+        periodDao.updatePeriod(prev.copy(endDate = prevNewEnd))
+      }
+
+      if (next != null && resolvedEnd != null) {
+        val nextNewStart = BengaliFormatters.shiftDaysIso(resolvedEnd, 1)
+        if (next.endDate != null && nextNewStart > next.endDate) return@withTransaction false
+        periodDao.updatePeriod(next.copy(startDate = nextNewStart))
+      }
+
+      periodDao.updatePeriod(
+        target.copy(
+          startDate = resolvedStart,
+          endDate = resolvedEnd,
+        )
+      )
+      true
+    }
+  }
+
+  suspend fun updatePeriodBudgetTransaction(periodId: Long, budget: Double) {
+    database.withTransaction {
+      val period = periodDao.getPeriodById(periodId) ?: return@withTransaction
+      periodDao.updatePeriod(period.copy(budget = budget.coerceAtLeast(0.0)))
+    }
+  }
+
+  suspend fun queryExpensesForSearch(
+    startDate: String?,
+    endDate: String?,
+    minAmount: Double?,
+    maxAmount: Double?,
+    isNeeded: Boolean?,
+  ): List<ExpenseEntity> =
+    expenseDao.queryExpensesForSearch(startDate, endDate, minAmount, maxAmount, isNeeded)
+
+  suspend fun queryIncomesForSearch(
+    startDate: String?,
+    endDate: String?,
+    minAmount: Double?,
+    maxAmount: Double?,
+  ): List<IncomeEntity> = incomeDao.queryIncomesForSearch(startDate, endDate, minAmount, maxAmount)
+
   // ==================== Recurring Rules ====================
 
   fun observeAllRecurringRules(): Flow<List<RecurringRuleEntity>> =
@@ -661,6 +875,9 @@ class ExpenseRepository(private val database: AppDatabase) {
     expenseEditDrafts: Map<Long, ExpenseDraft> = emptyMap(),
     incomeDraft: IncomeDraft? = null,
     incomeEditDrafts: Map<Long, IncomeDraft> = emptyMap(),
+    hasCompletedPeriodSetup: Boolean? = null,
+    expectedSalaryDay: Int? = null,
+    startWithBalanceHidden: Boolean? = null,
   ): String {
     ensureCategoriesSeeded()
     return database.withTransaction {
@@ -671,6 +888,7 @@ class ExpenseRepository(private val database: AppDatabase) {
       val categories = categoryDao.getAllCategoriesSnapshot()
       val incomes = incomeDao.getAllIncomesSnapshot()
       val recurringRules = recurringRuleDao.getAllRulesSnapshot()
+      val periods = periodDao.getAllPeriodsSnapshot()
       BackupJsonCodec.encode(
         exportedDateIso = todayIso,
         expenses = expenses,
@@ -686,6 +904,10 @@ class ExpenseRepository(private val database: AppDatabase) {
         recurringRules = recurringRules,
         incomeDraft = incomeDraft,
         incomeEditDrafts = incomeEditDrafts,
+        periods = periods,
+        hasCompletedPeriodSetup = hasCompletedPeriodSetup,
+        expectedSalaryDay = expectedSalaryDay,
+        startWithBalanceHidden = startWithBalanceHidden,
       )
     }
   }
@@ -706,6 +928,7 @@ class ExpenseRepository(private val database: AppDatabase) {
       todoDao.clearAllTodos()
       incomeDao.clearAllIncomes()
       recurringRuleDao.clearAllRules()
+      periodDao.clearAllPeriods()
     }
   }
 
@@ -717,6 +940,7 @@ class ExpenseRepository(private val database: AppDatabase) {
       todoDao.clearAllTodos()
       incomeDao.clearAllIncomes()
       recurringRuleDao.clearAllRules()
+      periodDao.clearAllPeriods()
 
       if (payload.categories.isNotEmpty()) {
         categoryDao.clearAllCategories()
@@ -794,6 +1018,39 @@ class ExpenseRepository(private val database: AppDatabase) {
       }
       if (payload.recurringRules.isNotEmpty()) {
         recurringRuleDao.insertAllRules(payload.recurringRules)
+      }
+      if (payload.periods.isNotEmpty()) {
+        // Guarantee at most one open period on restore
+        val openOnes = payload.periods.filter { it.isOpen }.sortedByDescending { it.startDate }
+        val normalized =
+          if (openOnes.size <= 1) payload.periods
+          else {
+            val keepOpen = openOnes.first()
+            payload.periods.map { p ->
+              if (p.isOpen && p != keepOpen) {
+                p.copy(endDate = BengaliFormatters.shiftDaysIso(keepOpen.startDate, -1))
+              } else p
+            }
+          }
+        periodDao.insertAllPeriods(normalized)
+      } else if (payload.expenses.isNotEmpty() || payload.incomes.isNotEmpty() || payload.monthlyBudgets.isNotEmpty()) {
+        // Legacy backup reconstruction: group past months cleanly and open current month
+        val currentMonthStart = BengaliFormatters.startOfMonthIso(BengaliFormatters.currentYearMonth())
+        val fallbackBudget = payload.profile?.defaultMonthlyBudget ?: 0.0
+        val currentBudget =
+          payload.monthlyBudgets
+            .firstOrNull { it.yearMonth == BengaliFormatters.currentYearMonth() }
+            ?.limitAmount ?: fallbackBudget
+        val rebuilt =
+          PeriodAnalyticsEngine.buildBackfillPeriodsForHistory(
+            initialStartDate = currentMonthStart,
+            initialBudget = currentBudget,
+            existingExpenses = payload.expenses,
+            existingIncomes = payload.incomes,
+            legacyBudgets = payload.monthlyBudgets,
+            fallbackDefaultBudget = fallbackBudget,
+          )
+        periodDao.insertAllPeriods(rebuilt)
       }
       backfillCategoryIdsLocked()
     }
