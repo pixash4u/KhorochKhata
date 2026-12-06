@@ -19,6 +19,7 @@ import com.example.data.AppDatabase
 import com.example.data.AppPreferencesRepository
 import com.example.data.BackupJsonCodec
 import com.example.data.BackupProfileData
+import com.example.data.CategoryCatalog
 import com.example.data.CategoryIconChoice
 import com.example.data.DraftDateMode
 import com.example.data.ExpenseCategory
@@ -26,25 +27,41 @@ import com.example.data.ExpenseDraft
 import com.example.data.ExpenseEntity
 import com.example.data.ExpenseRepository
 import com.example.data.GoogleDriveBackupManager
+import com.example.data.IncomeCategory
+import com.example.data.IncomeDraft
+import com.example.data.IncomeEntity
 import com.example.data.MonthlyBudgetEntity
+import com.example.data.RecurringFrequency
+import com.example.data.RecurringRuleEntity
 import com.example.data.ReminderRepeat
 import com.example.data.ShoppingItemEntity
 import com.example.data.TodoItemEntity
+import com.example.receiver.RecurringExpenseActionReceiver
 import com.example.receiver.TaskReminderActionReceiver
 import com.example.ui.theme.AppLanguage
+import com.example.ui.viewmodel.CategorySummary
+import com.example.ui.viewmodel.DailySpendingPoint
 import com.example.ui.viewmodel.ExpenseTrackerViewModel
+import com.example.ui.viewmodel.ItemPurchaseSummary
 import com.example.ui.viewmodel.PieChartDateRange
+import com.example.ui.viewmodel.PlaceSummary
 import com.example.util.BengaliFormatters
 import com.example.util.CsvExporter
+import com.example.util.MonthlyPdfGenerator
+import com.example.util.MonthlyPdfReportInput
+import com.example.util.RecurringScheduleEngine
 import com.example.util.ReminderNotificationHelper
 import com.example.util.TaskReminderScheduler
+import com.example.worker.RecurringExecutionCoordinator
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Status
+import java.util.Calendar
 import org.robolectric.Shadows
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -481,8 +498,11 @@ class ExampleRobolectricTest {
 
       val exported = repository.exportBackupJson("2026-11-18")
       val exportedRoot = org.json.JSONObject(exported)
-      assertEquals(6, exportedRoot.getInt("version"))
+      assertEquals(8, exportedRoot.getInt("version"))
       assertTrue(exportedRoot.has("todoItems"))
+      assertTrue(exportedRoot.has("categories"))
+      assertTrue(exportedRoot.has("incomes"))
+      assertTrue(exportedRoot.has("recurringRules"))
       assertEquals(false, exportedRoot.has("assistantItems"))
 
       val decoded = BackupJsonCodec.decode(exported).getOrThrow()
@@ -622,24 +642,34 @@ class ExampleRobolectricTest {
 
   @OptIn(ExperimentalCoroutinesApi::class)
   @Test
-  fun `custom categories support create edit filter pie chart csv backup roundtrip and safe delete`() =
+  fun `categories support 16 defaults custom create edit hide reorder csv backup and reassign delete`() =
     runTest {
       val testDispatcher = UnconfinedTestDispatcher(testScheduler)
       Dispatchers.setMain(testDispatcher)
       val store = ViewModelStore()
       try {
+        repository.ensureCategoriesSeeded()
         val factory = ExpenseTrackerViewModel.Factory(repository, preferencesRepository, null, context)
         val viewModel = ViewModelProvider(store, factory)[ExpenseTrackerViewModel::class.java]
 
-        // Create two custom categories ("শিক্ষা" and "শখ") and edit built-in "TRANSPORT"
+        val initialLoaded = viewModel.uiState.first { it.categories.size >= 16 }
+        assertEquals(16, initialLoaded.categories.count { it.isDefault })
+        assertTrue(initialLoaded.categories.any { it.bengaliName == "শিক্ষা" && it.isDefault })
+        assertTrue(initialLoaded.categories.any { it.bengaliName == "ঋণ পরিশোধ" && it.isDefault })
+
+        // Built-in default categories cannot be deleted even directly via repository
+        val foodDefault = initialLoaded.categories.first { it.key == ExpenseCategory.FOOD.name }
+        assertEquals(false, repository.deleteCategoryAndReassign(foodDefault.id, null))
+
+        // Create two custom categories ("ফ্রিল্যান্স" and "শখ") and edit built-in "TRANSPORT"
         viewModel.saveCustomCategory(
           editingKey = null,
-          nameBn = "শিক্ষা",
-          nameEn = "Education",
-          iconKey = CategoryIconChoice.SCHOOL.key,
+          nameBn = "ফ্রিল্যান্স",
+          nameEn = "Freelance",
+          iconKey = CategoryIconChoice.WORK.key,
           colorHex = 0xFF3F51B5L,
-          placeLabel = "কোচিং / বই",
-          namePlaceholder = "যেমন: বই, খাতা",
+          placeLabel = "ক্লায়েন্ট / সাইট",
+          namePlaceholder = "যেমন: সার্ভার, টুল",
         )
         viewModel.saveCustomCategory(
           editingKey = null,
@@ -662,7 +692,7 @@ class ExampleRobolectricTest {
 
         val withCustomState =
           viewModel.uiState.first { state ->
-            state.categories.any { it.bengaliName == "শিক্ষা" && it.isCustom } &&
+            state.categories.any { it.bengaliName == "ফ্রিল্যান্স" && it.isCustom } &&
               state.categories.any { it.bengaliName == "শখ" && it.isCustom } &&
               state.categories.any {
                 it.key == ExpenseCategory.TRANSPORT.name &&
@@ -670,17 +700,17 @@ class ExampleRobolectricTest {
                   it.bengaliName == "যাতায়াত ও ভাড়া"
               }
           }
-        val eduCat = withCustomState.categories.first { it.bengaliName == "শিক্ষা" }
+        val freelanceCat = withCustomState.categories.first { it.bengaliName == "ফ্রিল্যান্স" }
         val hobbyCat = withCustomState.categories.first { it.bengaliName == "শখ" }
 
-        // Save expenses under custom categories and edited built-in
+        // Save expenses under custom categories
         val today = BengaliFormatters.currentDateIso()
         viewModel.saveExpense(
           editingId = null,
           amount = 650.0,
-          itemName = "টিউশন বই",
-          categoryKey = eduCat.key,
-          place = "নীলক্ষেত",
+          itemName = "ডোমেইন রিনিউ",
+          categoryKey = freelanceCat.key,
+          place = "নেমচিপ",
           note = "",
           dateIso = today,
           isNeeded = true,
@@ -697,18 +727,20 @@ class ExampleRobolectricTest {
         )
 
         // Filter monthly expenses by custom category key
-        viewModel.setCategoryFilterKey(eduCat.key)
+        viewModel.setCategoryFilterKey(freelanceCat.key)
         val filteredState =
           viewModel.uiState.first { state ->
-            state.selectedCategoryFilterKey == eduCat.key &&
+            state.selectedCategoryFilterKey == freelanceCat.key &&
               state.filteredMonthlyExpenses.size == 1 &&
-              state.pieCategorySummaries.any { it.categoryItem.key == eduCat.key }
+              state.monthlyExpenses.any { it.itemName == "ডোমেইন রিনিউ" && it.id > 0L } &&
+              state.monthlyExpenses.any { it.itemName == "স্কেচ বুক" && it.id > 0L } &&
+              state.pieCategorySummaries.any { it.categoryItem.key == freelanceCat.key }
           }
-        assertEquals("টিউশন বই", filteredState.filteredMonthlyExpenses.first().itemName)
-        val eduPieSummary =
-          filteredState.pieCategorySummaries.first { it.categoryItem.key == eduCat.key }
-        assertEquals(650.0, eduPieSummary.total, 0.01)
-        assertEquals("শিক্ষা", eduPieSummary.categoryItem.label(AppLanguage.BENGALI))
+        assertEquals("ডোমেইন রিনিউ", filteredState.filteredMonthlyExpenses.first().itemName)
+        val freelancePieSummary =
+          filteredState.pieCategorySummaries.first { it.categoryItem.key == freelanceCat.key }
+        assertEquals(650.0, freelancePieSummary.total, 0.01)
+        assertEquals("ফ্রিল্যান্স", freelancePieSummary.categoryItem.label(AppLanguage.BENGALI))
 
         // CSV resolves custom category label
         val allExpenses = repository.getAllExpensesSnapshot()
@@ -716,33 +748,50 @@ class ExampleRobolectricTest {
           CsvExporter.exportExpensesToCsv(
             allExpenses,
             AppLanguage.BENGALI,
-            filteredState.customCategoryConfigs,
+            filteredState.categories,
           )
-        assertTrue(csv.contains("শিক্ষা"))
+        assertTrue(csv.contains("ফ্রিল্যান্স"))
         assertTrue(csv.contains("শখ"))
 
-        // Backup roundtrip preserves customCategories and custom-key expenses
-        val backupJson =
-          repository.exportBackupJson(
-            todayIso = today,
-            customCategories = filteredState.customCategoryConfigs,
-          )
-        assertEquals(6, org.json.JSONObject(backupJson).getInt("version"))
-        val decoded = BackupJsonCodec.decode(backupJson).getOrThrow()
-        assertEquals(3, decoded.customCategories.size)
-        assertTrue(decoded.expenses.any { it.category == eduCat.key })
+        // Hide/show removes from visibleCategories but keeps in full categories list
+        viewModel.toggleCategoryHidden(hobbyCat.id, true)
+        val hiddenState =
+          viewModel.uiState.first { state ->
+            state.categories.any { it.id == hobbyCat.id && it.isHidden } &&
+              state.visibleCategories.none { it.id == hobbyCat.id }
+          }
+        assertTrue(hiddenState.entryCategories.none { it.id == hobbyCat.id })
+        viewModel.toggleCategoryHidden(hobbyCat.id, false)
+        viewModel.uiState.first { state ->
+          state.visibleCategories.any { it.id == hobbyCat.id && !it.isHidden }
+        }
 
-        // Deleting a custom category safely reassigns its expenses to OTHER and removes config
-        viewModel.deleteOrResetCategory(eduCat.key)
+        // Reordering persists custom order
+        val reorderedIds = listOf(hobbyCat.id) + withCustomState.categories.map { it.id }.filterNot { it == hobbyCat.id }
+        viewModel.reorderCategories(reorderedIds)
+        val reorderedState = viewModel.uiState.first { it.categories.firstOrNull()?.id == hobbyCat.id }
+        assertEquals(hobbyCat.id, reorderedState.categories.first().id)
+
+        // Backup roundtrip preserves all Room categories and custom-key expenses
+        val backupJson = repository.exportBackupJson(todayIso = today)
+        assertEquals(8, org.json.JSONObject(backupJson).getInt("version"))
+        val decoded = BackupJsonCodec.decode(backupJson).getOrThrow()
+        assertEquals(18, decoded.categories.count { !it.isIncome })
+        assertEquals(4, decoded.categories.count { it.isIncome })
+        assertTrue(decoded.expenses.any { it.category == freelanceCat.key })
+
+        // Deleting a custom category safely reassigns its expenses to chosen target category (HOBBY)
+        viewModel.deleteCustomCategoryAndReassign(freelanceCat.id, hobbyCat.id)
         val afterDelete =
           viewModel.uiState.first { state ->
-            state.categories.none { it.key == eduCat.key } &&
+            state.categories.none { it.id == freelanceCat.id } &&
               state.selectedCategoryFilterKey == null
           }
-        assertTrue(afterDelete.categories.any { it.key == hobbyCat.key })
+        assertTrue(afterDelete.categories.any { it.id == hobbyCat.id })
         val expensesAfterDelete = repository.getAllExpensesSnapshot()
-        val reassignedBook = expensesAfterDelete.first { it.itemName == "টিউশন বই" }
-        assertEquals(ExpenseCategory.OTHER.name, reassignedBook.category)
+        val reassignedDomain = expensesAfterDelete.first { it.itemName == "ডোমেইন রিনিউ" }
+        assertEquals(hobbyCat.id, reassignedDomain.categoryId)
+        assertEquals(hobbyCat.key, reassignedDomain.category)
 
         // Resetting edited built-in restores default name
         viewModel.deleteOrResetCategory(ExpenseCategory.TRANSPORT.name)
@@ -874,9 +923,9 @@ class ExampleRobolectricTest {
     }
 
   @Test
-  fun `room migration 4 to 11 preserves todo items drops assistant notes and checklists and preserves expenses`() =
+  fun `room migration 4 to 12 preserves todo items seeds 16 categories backfills categoryId and preserves expenses`() =
     runTest {
-      val dbFile = context.getDatabasePath("test_migration_4_11.db")
+      val dbFile = context.getDatabasePath("test_migration_4_12.db")
       if (dbFile.exists()) dbFile.delete()
       dbFile.parentFile?.mkdirs()
 
@@ -994,13 +1043,23 @@ class ExampleRobolectricTest {
             AppDatabase.MIGRATION_8_9,
             AppDatabase.MIGRATION_9_10,
             AppDatabase.MIGRATION_10_11,
+            AppDatabase.MIGRATION_11_12,
+            AppDatabase.MIGRATION_12_13,
           )
           .allowMainThreadQueries()
           .build()
       try {
+        val categories = migratedDb.categoryDao().getAllCategoriesSnapshot()
+        assertEquals(16, categories.count { !it.isIncome })
+        assertEquals(4, categories.count { it.isIncome })
+        val transportCat = categories.first { it.legacyKey == ExpenseCategory.TRANSPORT.name }
+
         val expenses = migratedDb.expenseDao().observeAllExpenses().first()
         assertEquals(1, expenses.size)
         assertEquals("রিকশা", expenses.first().itemName)
+        assertEquals(transportCat.id, expenses.first().categoryId)
+        assertEquals(false, expenses.first().isAutoCreated)
+        assertNull(expenses.first().recurringRuleId)
 
         // Only the TODO item must survive into todo_items; NOTE and CHECKLIST must not
         val todos = migratedDb.todoDao().getAllTodosSnapshot()
@@ -1008,8 +1067,35 @@ class ExampleRobolectricTest {
         assertEquals("বিদ্যুৎ বিল", todos.first().title)
         assertEquals("অনলাইনে পে", todos.first().note)
 
+        // Verify income and recurring_rules tables exist and work cleanly after migration 12 -> 13
+        val salaryCat =
+          categories.first { it.isIncome && it.legacyKey == IncomeCategory.SALARY.legacyKey }
+        migratedDb
+          .incomeDao()
+          .insertIncome(
+            IncomeEntity(
+              amount = 25000.0,
+              sourceName = "মাসিক বেতন",
+              category = salaryCat.legacyKey ?: IncomeCategory.SALARY.name,
+              categoryId = salaryCat.id,
+              note = "",
+              dateIso = "2026-11-20",
+              yearMonth = "2026-11",
+            )
+          )
+        assertEquals(1, migratedDb.incomeDao().getAllIncomesSnapshot().size)
+
         // Verify assistant_items, assistant_chat_messages and all 7 Screen Time tables were dropped
         val rawSqlite = migratedDb.openHelper.writableDatabase
+        listOf(
+            "income",
+            "recurring_rules",
+          )
+          .forEach { table ->
+            rawSqlite
+              .query("SELECT name FROM sqlite_master WHERE type='table' AND name='$table'")
+              .use { cursor -> assertEquals("Missing table $table", 1, cursor.count) }
+          }
         listOf(
             "assistant_items",
             "assistant_chat_messages",
@@ -1027,14 +1113,19 @@ class ExampleRobolectricTest {
               .use { cursor -> assertEquals("Table $table should be dropped", 0, cursor.count) }
           }
 
-        // Verify performance indexes exist on expenses and todo_items tables
+        // Verify performance indexes exist on expenses, todo_items, and categories tables
         listOf(
             "index_expenses_yearMonth",
             "index_expenses_dateIso",
             "index_expenses_category",
+            "index_expenses_categoryId",
             "index_expenses_itemName",
             "index_todo_items_isDone",
             "index_todo_items_reminderDateIso",
+            "index_categories_sortOrder",
+            "index_categories_legacyKey",
+            "index_income_yearMonth",
+            "index_income_dateIso",
           )
           .forEach { idx ->
             rawSqlite
@@ -1252,4 +1343,391 @@ class ExampleRobolectricTest {
     assertEquals(55L, opShadow.savedIntent.getLongExtra(TaskReminderScheduler.EXTRA_TASK_ID, -1L))
     assertTrue(opShadow.savedIntent.getBooleanExtra(TaskReminderScheduler.EXTRA_IS_SNOOZE, false))
   }
+
+  @Test
+  fun `monthly pdf generator creates valid multi-page PDF document in Bengali and English`() {
+    val categories = CategoryCatalog.defaultEntities().map(CategoryCatalog::fromEntity)
+    val foodCat = categories.first { it.key == ExpenseCategory.FOOD.name }
+    val transportCat = categories.first { it.key == ExpenseCategory.TRANSPORT.name }
+    val expenses =
+      (1..42).map { i ->
+        val day = ((i - 1) % 28 + 1).toString().padStart(2, '0')
+        ExpenseEntity(
+          id = i.toLong(),
+          amount = 150.0 + i * 5.0,
+          itemName = "খরচ #$i",
+          category = if (i % 2 == 0) ExpenseCategory.FOOD.name else ExpenseCategory.TRANSPORT.name,
+          categoryId = if (i % 2 == 0) foodCat.id else transportCat.id,
+          place = if (i % 2 == 0) "হোটেল" else "মিরপুর",
+          note = "",
+          dateIso = "2026-11-$day",
+          yearMonth = "2026-11",
+          isNeeded = i % 3 != 0,
+        )
+      }
+    val total = expenses.sumOf { it.amount }
+    val foodTotal = expenses.filter { it.categoryId == foodCat.id }.sumOf { it.amount }
+    val transportTotal = total - foodTotal
+
+    val bnInput =
+      MonthlyPdfReportInput(
+        yearMonth = "2026-11",
+        profileName = "পিয়াশ",
+        generatedDateIso = "2026-11-30",
+        language = AppLanguage.BENGALI,
+        monthlyTotal = total,
+        monthlyNeededTotal = expenses.filter { it.isNeeded }.sumOf { it.amount },
+        monthlyUnneededTotal = expenses.filter { !it.isNeeded }.sumOf { it.amount },
+        monthlyBudget = MonthlyBudgetEntity("2026-11", 20000.0, 0L),
+        dailyAvg = total / 30.0,
+        totalEntries = expenses.size,
+        categories = categories,
+        categorySummaries =
+          listOf(
+            CategorySummary(foodCat, foodTotal, (foodTotal / total).toFloat(), 21),
+            CategorySummary(transportCat, transportTotal, (transportTotal / total).toFloat(), 21),
+          ),
+        dailyPoints =
+          (1..30).map { d ->
+            DailySpendingPoint(
+              dayOfMonth = d,
+              dateIso = "2026-11-${d.toString().padStart(2, '0')}",
+              total = if (d <= 28) 250.0 else 0.0,
+            )
+          },
+        topItems = listOf(ItemPurchaseSummary("খরচ #1", 155.0, 0.05f, 1)),
+        topPlaces = listOf(PlaceSummary("হোটেল", foodTotal, 0.5f, 21)),
+        expenses = expenses,
+        includeFullExpenseList = true,
+      )
+
+    val bnPlans = MonthlyPdfGenerator.buildPagePlans(context, bnInput)
+    assertTrue("Expected multi-page PDF for 42 expenses, got ${bnPlans.size}", bnPlans.size >= 2)
+    val bitmap = android.graphics.Bitmap.createBitmap(595, 842, android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+    bnPlans.forEachIndexed { idx, plan ->
+      MonthlyPdfGenerator.renderPlanToCanvas(
+        context = context,
+        canvas = canvas,
+        plan = plan,
+        pageNumber = idx + 1,
+        totalPages = bnPlans.size,
+        language = AppLanguage.BENGALI,
+      )
+    }
+    bitmap.recycle()
+
+    val enPlans =
+      MonthlyPdfGenerator.buildPagePlans(
+        context,
+        bnInput.copy(language = AppLanguage.ENGLISH, includeFullExpenseList = false),
+      )
+    assertTrue(enPlans.isNotEmpty())
+    val enBitmap = android.graphics.Bitmap.createBitmap(595, 842, android.graphics.Bitmap.Config.ARGB_8888)
+    val enCanvas = android.graphics.Canvas(enBitmap)
+    enPlans.forEachIndexed { idx, plan ->
+      MonthlyPdfGenerator.renderPlanToCanvas(
+        context = context,
+        canvas = enCanvas,
+        plan = plan,
+        pageNumber = idx + 1,
+        totalPages = enPlans.size,
+        language = AppLanguage.ENGLISH,
+      )
+    }
+    enBitmap.recycle()
+  }
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  @Test
+  fun `income entries compute positive and negative savings export csv and pdf and roundtrip backup v8`() =
+    runTest {
+      val testDispatcher = UnconfinedTestDispatcher(testScheduler)
+      Dispatchers.setMain(testDispatcher)
+      val store = ViewModelStore()
+      try {
+        repository.ensureCategoriesSeeded()
+        val factory = ExpenseTrackerViewModel.Factory(repository, preferencesRepository, null, context)
+        val viewModel = ViewModelProvider(store, factory)[ExpenseTrackerViewModel::class.java]
+        val today = BengaliFormatters.currentDateIso()
+
+        viewModel.saveIncome(
+          editingId = null,
+          amount = 20000.0,
+          sourceName = "মাসিক বেতন",
+          categoryKey = IncomeCategory.SALARY.name,
+          note = "নভেম্বর",
+          dateIso = today,
+        )
+        viewModel.saveExpense(
+          editingId = null,
+          amount = 8000.0,
+          itemName = "বাসা ভাড়া",
+          categoryKey = ExpenseCategory.RENT.name,
+          place = "মিরপুর",
+          note = "",
+          dateIso = today,
+          isNeeded = true,
+        )
+
+        val positiveState =
+          viewModel.uiState.first {
+            it.monthlyIncomeTotal == 20000.0 && it.monthlyTotal == 8000.0 && it.monthlyIncomes.size == 1
+          }
+        assertEquals(12000.0, positiveState.monthlySavings, 0.01)
+        assertEquals(60f, positiveState.monthlySavingsPercent, 0.1f)
+        assertEquals(6, positiveState.sixMonthIncomeExpensePoints.size)
+
+        // Exceed expenses past income -> negative savings
+        viewModel.saveExpense(
+          editingId = null,
+          amount = 15000.0,
+          itemName = "ভ্রমণ",
+          categoryKey = ExpenseCategory.OTHER.name,
+          place = "কক্সবাজার",
+          note = "",
+          dateIso = today,
+          isNeeded = false,
+        )
+        val negativeState = viewModel.uiState.first { it.monthlyTotal == 23000.0 }
+        assertEquals(-3000.0, negativeState.monthlySavings, 0.01)
+
+        // CSV contains both Expense and Income rows
+        val csv =
+          CsvExporter.exportExpensesToCsv(
+            expenses = repository.getAllExpensesSnapshot(),
+            language = AppLanguage.BENGALI,
+            categories = negativeState.categories + negativeState.incomeCategories,
+            incomes = negativeState.monthlyIncomes,
+          )
+        assertTrue(csv.contains("আয়"))
+        assertTrue(csv.contains("মাসিক বেতন"))
+        assertTrue(csv.contains("বাসা ভাড়া"))
+
+        // Backup v8 preserves incomes & categories
+        val json = repository.exportBackupJson(today)
+        val decoded = BackupJsonCodec.decode(json).getOrThrow()
+        assertEquals(1, decoded.incomes.size)
+        assertEquals("মাসিক বেতন", decoded.incomes.first().sourceName)
+
+        // Deleting income updates totals cleanly
+        viewModel.deleteIncome(negativeState.monthlyIncomes.first())
+        val afterDelete = viewModel.uiState.first { it.monthlyIncomes.isEmpty() }
+        assertEquals(0.0, afterDelete.monthlyIncomeTotal, 0.01)
+      } finally {
+        store.clear()
+        Dispatchers.resetMain()
+      }
+    }
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  @Test
+  fun `category monthly budgets compute ratios fire 80 and 100 alerts once per month and emit snackbar over 100`() =
+    runTest {
+      val testDispatcher = UnconfinedTestDispatcher(testScheduler)
+      Dispatchers.setMain(testDispatcher)
+      val store = ViewModelStore()
+      try {
+        val app = context as android.app.Application
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val shadowNm = Shadows.shadowOf(nm)
+
+        repository.ensureCategoriesSeeded()
+        val factory = ExpenseTrackerViewModel.Factory(repository, preferencesRepository, null, context)
+        val viewModel = ViewModelProvider(store, factory)[ExpenseTrackerViewModel::class.java]
+
+        val loaded = viewModel.uiState.first { it.categories.isNotEmpty() }
+        val foodCat = loaded.categories.first { it.key == ExpenseCategory.FOOD.name }
+        viewModel.updateCategoryBudget(foodCat.id, 1000.0)
+        viewModel.uiState.first {
+          it.categories.firstOrNull { c -> c.id == foodCat.id }?.monthlyBudget == 1000.0
+        }
+
+        val snackbars = kotlinx.coroutines.flow.MutableStateFlow<List<String>>(emptyList())
+        val collectJob = kotlinx.coroutines.CoroutineScope(testDispatcher).launch {
+          viewModel.snackbarMessages.collect { msg -> snackbars.value = snackbars.value + msg }
+        }
+        try {
+          val today = BengaliFormatters.currentDateIso()
+          // 85% triggers 80% alert once
+          viewModel.saveExpense(null, 850.0, "দুপুরের খাবার", foodCat.key, "হোটেল", "", today, true)
+          snackbars.first { it.size >= 1 }
+          val state85 =
+            viewModel.uiState.first { state ->
+              state.categoryBudgetProgressList.any { it.categoryItem.id == foodCat.id && it.spent == 850.0 }
+            }
+          assertEquals(0.85f, state85.categoryBudgetProgressList.first().ratio, 0.01f)
+          val alertCountAfter85 = shadowNm.allNotifications.size
+          assertTrue(alertCountAfter85 >= 1)
+
+          // Second expense at 90% must NOT duplicate 80% notification
+          viewModel.saveExpense(null, 50.0, "চা", foodCat.key, "দোকান", "", today, true)
+          snackbars.first { it.size >= 2 }
+          viewModel.uiState.first { state ->
+            state.categoryBudgetProgressList.any { it.categoryItem.id == foodCat.id && it.spent == 900.0 }
+          }
+          assertEquals(alertCountAfter85, shadowNm.allNotifications.size)
+
+          // Crossing > 100% triggers 100% notification and exceeded snackbar
+          viewModel.saveExpense(null, 200.0, "ডিনার", foodCat.key, "রেস্টুরেন্ট", "", today, false)
+          val finalSnackbars = snackbars.first { it.size >= 3 }
+          val state110 =
+            viewModel.uiState.first { state ->
+              state.categoryBudgetProgressList.any { it.categoryItem.id == foodCat.id && it.spent == 1100.0 }
+            }
+          assertEquals(1.1f, state110.categoryBudgetProgressList.first().ratio, 0.01f)
+          assertTrue(shadowNm.allNotifications.size > alertCountAfter85)
+          assertTrue(finalSnackbars.any { it.contains("এই ক্যাটাগরির বাজেট পার হয়েছে") })
+        } finally {
+          collectJob.cancel()
+        }
+      } finally {
+        store.clear()
+        Dispatchers.resetMain()
+      }
+    }
+
+  @Test
+  fun `recurring schedule engine handles daily weekly month-end clamping leap feb29 and reminders`() {
+    val monthly31Rule =
+      RecurringRuleEntity(
+        id = 1L,
+        itemName = "বাড়ি ভাড়া",
+        amount = 15000.0,
+        category = ExpenseCategory.RENT.name,
+        categoryId = 1L,
+        place = "মালিক",
+        isNeeded = true,
+        frequency = RecurringFrequency.MONTHLY.key,
+        dayOfMonth = 31,
+        startDateIso = "2026-01-31",
+        remindDaysBefore = 3,
+      )
+    val febClamped = RecurringScheduleEngine.dueDatesUpTo(monthly31Rule, "2026-03-01")
+    assertEquals(listOf("2026-01-31", "2026-02-28"), febClamped)
+
+    val leapRule =
+      monthly31Rule.copy(
+        frequency = RecurringFrequency.YEARLY.key,
+        monthOfYear = 2,
+        dayOfMonth = 29,
+        startDateIso = "2024-02-29",
+      )
+    val yearlyClamped = RecurringScheduleEngine.dueDatesUpTo(leapRule, "2026-03-01")
+    assertEquals(listOf("2024-02-29", "2025-02-28", "2026-02-28"), yearlyClamped)
+
+    val weeklyRule =
+      monthly31Rule.copy(
+        frequency = RecurringFrequency.WEEKLY.key,
+        weekday = Calendar.FRIDAY,
+        startDateIso = "2026-11-01",
+      )
+    val weeklyDue = RecurringScheduleEngine.dueDatesUpTo(weeklyRule, "2026-11-15")
+    assertEquals(listOf("2026-11-06", "2026-11-13"), weeklyDue)
+
+    val reminderRule =
+      monthly31Rule.copy(
+        dayOfMonth = 20,
+        startDateIso = "2026-11-20",
+        remindDaysBefore = 3,
+      )
+    assertEquals("2026-11-20", RecurringScheduleEngine.upcomingReminderDueDate(reminderRule, "2026-11-17"))
+    assertNull(RecurringScheduleEngine.upcomingReminderDueDate(reminderRule, "2026-11-18"))
+  }
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  @Test
+  fun `recurring coordinator creates auto expenses idempotently and cancel or delete handles entries`() =
+    runTest {
+      val testDispatcher = UnconfinedTestDispatcher(testScheduler)
+      Dispatchers.setMain(testDispatcher)
+      val store = ViewModelStore()
+      try {
+        val app = context as android.app.Application
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        repository.ensureCategoriesSeeded()
+        val rentCat = repository.getAllCategoriesSnapshot().first { it.legacyKey == ExpenseCategory.RENT.name }
+
+        val ruleId =
+          repository.saveRecurringRule(
+            RecurringRuleEntity(
+              itemName = "ওয়াইফাই বিল",
+              amount = 1000.0,
+              category = rentCat.legacyKey ?: ExpenseCategory.BILLS.name,
+              categoryId = rentCat.id,
+              place = "আইএসপি",
+              isNeeded = true,
+              frequency = RecurringFrequency.DAILY.key,
+              startDateIso = "2026-11-01",
+              endDateIso = "2026-11-02",
+              remindDaysBefore = 0,
+            )
+          )
+
+        val firstRun =
+          RecurringExecutionCoordinator.processDueRulesAndReminders(
+            context = context,
+            todayIso = "2026-11-02",
+            databaseOverride = database,
+          )
+        assertEquals(2, firstRun.createdExpenseIds.size)
+
+        // Running catch-up again for same day must not create duplicate entries
+        val secondRun =
+          RecurringExecutionCoordinator.processDueRulesAndReminders(
+            context = context,
+            todayIso = "2026-11-02",
+            databaseOverride = database,
+          )
+        assertTrue(secondRun.createdExpenseIds.isEmpty())
+
+        val createdExpenses = repository.getAllExpensesSnapshot()
+        assertEquals(2, createdExpenses.size)
+        assertTrue(createdExpenses.all { it.isAutoCreated && it.recurringRuleId == ruleId })
+
+        // Deleting rule with deletePastAutoCreatedEntries = true removes both past entries
+        val factory = ExpenseTrackerViewModel.Factory(repository, preferencesRepository, null, context)
+        val viewModel = ViewModelProvider(store, factory)[ExpenseTrackerViewModel::class.java]
+        viewModel.deleteRecurringRule(ruleId, deletePastAutoCreatedEntries = true)
+        viewModel.uiState.first { it.recurringRules.isEmpty() }
+        assertTrue(repository.getAllExpensesSnapshot().isEmpty())
+
+        // Cancel auto-expense action receiver deletes entry on AppDatabase singleton
+        val singletonDb = AppDatabase.getInstance(context)
+        val singletonExpenseId =
+          singletonDb
+            .expenseDao()
+            .insertExpense(
+              ExpenseEntity(
+                amount = 500.0,
+                itemName = "গ্যাস",
+                category = ExpenseCategory.BILLS.name,
+                categoryId = rentCat.id,
+                place = "তিতাস",
+                note = "",
+                dateIso = "2026-11-02",
+                yearMonth = "2026-11",
+                isNeeded = true,
+                isAutoCreated = true,
+              )
+            )
+        val cancelIntent =
+          Intent(context, RecurringExpenseActionReceiver::class.java).apply {
+            action = RecurringExpenseActionReceiver.ACTION_CANCEL_AUTO_EXPENSE
+            putExtra(RecurringExpenseActionReceiver.EXTRA_EXPENSE_ID, singletonExpenseId)
+            putExtra(RecurringExpenseActionReceiver.EXTRA_NOTIFICATION_ID, 41_001)
+          }
+        RecurringExpenseActionReceiver().onReceive(context, cancelIntent)
+        val deadline = System.currentTimeMillis() + 3_000L
+        while (singletonDb.expenseDao().getExpenseById(singletonExpenseId) != null &&
+          System.currentTimeMillis() < deadline) {
+          Thread.sleep(20L)
+        }
+        assertNull(singletonDb.expenseDao().getExpenseById(singletonExpenseId))
+      } finally {
+        store.clear()
+        Dispatchers.resetMain()
+      }
+    }
 }

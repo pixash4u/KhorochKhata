@@ -14,8 +14,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
       ShoppingItemEntity::class,
       MonthlyBudgetEntity::class,
       TodoItemEntity::class,
+      CategoryEntity::class,
+      IncomeEntity::class,
+      RecurringRuleEntity::class,
     ],
-  version = 11,
+  version = 13,
   exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -26,6 +29,12 @@ abstract class AppDatabase : RoomDatabase() {
   abstract fun budgetDao(): BudgetDao
 
   abstract fun todoDao(): TodoDao
+
+  abstract fun categoryDao(): CategoryDao
+
+  abstract fun incomeDao(): IncomeDao
+
+  abstract fun recurringRuleDao(): RecurringRuleDao
 
   companion object {
     @Volatile private var INSTANCE: AppDatabase? = null
@@ -321,6 +330,273 @@ abstract class AppDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_11_12 =
+      object : Migration(11, 12) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `categories` (
+              `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+              `name` TEXT NOT NULL,
+              `nameEn` TEXT NOT NULL,
+              `iconKey` TEXT NOT NULL,
+              `colorHex` INTEGER NOT NULL,
+              `sortOrder` INTEGER NOT NULL,
+              `isDefault` INTEGER NOT NULL,
+              `isHidden` INTEGER NOT NULL,
+              `legacyKey` TEXT NOT NULL,
+              `namePlaceholder` TEXT NOT NULL,
+              `placeLabel` TEXT NOT NULL
+            )
+            """.trimIndent()
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_categories_sortOrder` ON `categories` (`sortOrder`)"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_categories_legacyKey` ON `categories` (`legacyKey`)"
+          )
+
+          seedDefaultExpenseCategoriesV12(db)
+
+          db.execSQL("ALTER TABLE `expenses` ADD COLUMN `categoryId` INTEGER NOT NULL DEFAULT 0")
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_expenses_categoryId` ON `expenses` (`categoryId`)"
+          )
+          db.execSQL(
+            "ALTER TABLE `shopping_items` ADD COLUMN `categoryId` INTEGER NOT NULL DEFAULT 0"
+          )
+
+          // Discover any orphaned / legacy custom category keys and insert them cleanly
+          val existingLookup = mutableMapOf<String, Long>()
+          var maxSort = 0
+          db.query("SELECT id, legacyKey, name, nameEn, sortOrder FROM categories").use { cursor ->
+            while (cursor.moveToNext()) {
+              val id = cursor.getLong(0)
+              val legacy = cursor.getString(1).trim()
+              val name = cursor.getString(2).trim()
+              val nameEn = cursor.getString(3).trim()
+              val sort = cursor.getInt(4)
+              if (sort >= maxSort) maxSort = sort + 1
+              if (legacy.isNotEmpty()) existingLookup[legacy.lowercase()] = id
+              if (name.isNotEmpty()) existingLookup[name.lowercase()] = id
+              if (nameEn.isNotEmpty()) existingLookup[nameEn.lowercase()] = id
+            }
+          }
+
+          val rawKeys = linkedSetOf<String>()
+          db.query("SELECT DISTINCT category FROM expenses").use { cursor ->
+            while (cursor.moveToNext()) {
+              val key = cursor.getString(0)?.trim().orEmpty()
+              if (key.isNotEmpty()) rawKeys.add(key)
+            }
+          }
+          db.query("SELECT DISTINCT category FROM shopping_items").use { cursor ->
+            while (cursor.moveToNext()) {
+              val key = cursor.getString(0)?.trim().orEmpty()
+              if (key.isNotEmpty()) rawKeys.add(key)
+            }
+          }
+
+          rawKeys.forEach { rawKey ->
+            val norm = rawKey.lowercase()
+            if (!existingLookup.containsKey(norm)) {
+              val builtInMatch = ExpenseCategory.findDefaultMatchOrNull(rawKey)
+              if (builtInMatch != null) {
+                val mappedId = existingLookup[builtInMatch.name.lowercase()]
+                if (mappedId != null) {
+                  existingLookup[norm] = mappedId
+                }
+              } else {
+                val displayName =
+                  if (rawKey.startsWith("custom_", ignoreCase = true)) "কাস্টম" else rawKey
+                db.execSQL(
+                  """
+                  INSERT INTO `categories`
+                    (`name`, `nameEn`, `iconKey`, `colorHex`, `sortOrder`, `isDefault`, `isHidden`, `legacyKey`, `namePlaceholder`, `placeLabel`)
+                  VALUES (?, ?, ?, ?, ?, 0, 0, ?, '', '')
+                  """.trimIndent(),
+                  arrayOf<Any>(
+                    displayName,
+                    displayName,
+                    "category",
+                    0xFF5C768DL,
+                    maxSort++,
+                    rawKey,
+                  ),
+                )
+                db.query(
+                    "SELECT id FROM categories WHERE legacyKey = ? ORDER BY id DESC LIMIT 1",
+                    arrayOf(rawKey),
+                  )
+                  .use { c ->
+                    if (c.moveToFirst()) {
+                      existingLookup[norm] = c.getLong(0)
+                    }
+                  }
+              }
+            }
+          }
+
+          val otherId =
+            existingLookup[ExpenseCategory.OTHER.name.lowercase()]
+              ?: (ExpenseCategory.OTHER.ordinal + 1).toLong()
+
+          rawKeys.forEach { rawKey ->
+            val resolvedId = existingLookup[rawKey.lowercase()] ?: otherId
+            db.execSQL(
+              "UPDATE `expenses` SET `categoryId` = ? WHERE `category` = ?",
+              arrayOf<Any>(resolvedId, rawKey),
+            )
+            db.execSQL(
+              "UPDATE `shopping_items` SET `categoryId` = ? WHERE `category` = ?",
+              arrayOf<Any>(resolvedId, rawKey),
+            )
+          }
+          db.execSQL(
+            "UPDATE `expenses` SET `categoryId` = ? WHERE `categoryId` <= 0",
+            arrayOf<Any>(otherId),
+          )
+          db.execSQL(
+            "UPDATE `shopping_items` SET `categoryId` = ? WHERE `categoryId` <= 0",
+            arrayOf<Any>(otherId),
+          )
+        }
+      }
+
+    val MIGRATION_12_13 =
+      object : Migration(12, 13) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL("ALTER TABLE `categories` ADD COLUMN `isIncome` INTEGER NOT NULL DEFAULT 0")
+          db.execSQL("ALTER TABLE `categories` ADD COLUMN `monthlyBudget` REAL")
+          db.execSQL(
+            "ALTER TABLE `expenses` ADD COLUMN `isAutoCreated` INTEGER NOT NULL DEFAULT 0"
+          )
+          db.execSQL("ALTER TABLE `expenses` ADD COLUMN `recurringRuleId` INTEGER")
+          db.execSQL("ALTER TABLE `expenses` ADD COLUMN `recurringDueDateIso` TEXT")
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_expenses_recurringRuleId` ON `expenses` (`recurringRuleId`)"
+          )
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `income` (
+              `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+              `amount` REAL NOT NULL,
+              `sourceName` TEXT NOT NULL,
+              `category` TEXT NOT NULL,
+              `categoryId` INTEGER NOT NULL,
+              `note` TEXT NOT NULL,
+              `dateIso` TEXT NOT NULL,
+              `yearMonth` TEXT NOT NULL,
+              `createdAt` INTEGER NOT NULL
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_income_yearMonth` ON `income` (`yearMonth`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_income_dateIso` ON `income` (`dateIso`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_income_categoryId` ON `income` (`categoryId`)")
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `recurring_rules` (
+              `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+              `itemName` TEXT NOT NULL,
+              `amount` REAL NOT NULL,
+              `category` TEXT NOT NULL,
+              `categoryId` INTEGER NOT NULL,
+              `place` TEXT NOT NULL,
+              `isNeeded` INTEGER NOT NULL,
+              `frequency` TEXT NOT NULL,
+              `weekday` INTEGER NOT NULL,
+              `dayOfMonth` INTEGER NOT NULL,
+              `monthOfYear` INTEGER NOT NULL,
+              `startDateIso` TEXT NOT NULL,
+              `endDateIso` TEXT,
+              `remindDaysBefore` INTEGER NOT NULL,
+              `isPaused` INTEGER NOT NULL,
+              `lastProcessedDateIso` TEXT,
+              `lastRemindedDueDateIso` TEXT,
+              `createdAt` INTEGER NOT NULL
+            )
+            """.trimIndent()
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_recurring_rules_isPaused` ON `recurring_rules` (`isPaused`)"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_recurring_rules_categoryId` ON `recurring_rules` (`categoryId`)"
+          )
+
+          CategoryCatalog.defaultIncomeEntities().forEach { cat ->
+            db.execSQL(
+              """
+              INSERT INTO `categories`
+                (`name`, `nameEn`, `iconKey`, `colorHex`, `sortOrder`, `isDefault`, `isHidden`, `legacyKey`, `namePlaceholder`, `placeLabel`, `isIncome`, `monthlyBudget`)
+              SELECT ?, ?, ?, ?, ?, 1, 0, ?, '', '', 1, NULL
+              WHERE NOT EXISTS (SELECT 1 FROM `categories` WHERE `legacyKey` = ?)
+              """.trimIndent(),
+              arrayOf<Any>(
+                cat.name,
+                cat.nameEn,
+                cat.iconKey,
+                cat.colorHex,
+                cat.sortOrder,
+                cat.legacyKey,
+                cat.legacyKey,
+              ),
+            )
+          }
+        }
+      }
+
+    private fun seedDefaultExpenseCategoriesV12(db: SupportSQLiteDatabase) {
+      CategoryCatalog.defaultEntities().forEach { cat ->
+        db.execSQL(
+          """
+          INSERT OR IGNORE INTO `categories`
+            (`id`, `name`, `nameEn`, `iconKey`, `colorHex`, `sortOrder`, `isDefault`, `isHidden`, `legacyKey`, `namePlaceholder`, `placeLabel`)
+          VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?)
+          """.trimIndent(),
+          arrayOf<Any>(
+            cat.id,
+            cat.name,
+            cat.nameEn,
+            cat.iconKey,
+            cat.colorHex,
+            cat.sortOrder,
+            cat.legacyKey,
+            cat.namePlaceholder,
+            cat.placeLabel,
+          ),
+        )
+      }
+    }
+
+    private fun seedDefaultCategories(db: SupportSQLiteDatabase) {
+      CategoryCatalog.allDefaultEntities().forEach { cat ->
+        db.execSQL(
+          """
+          INSERT OR IGNORE INTO `categories`
+            (`id`, `name`, `nameEn`, `iconKey`, `colorHex`, `sortOrder`, `isDefault`, `isHidden`, `legacyKey`, `namePlaceholder`, `placeLabel`, `isIncome`, `monthlyBudget`)
+          VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, NULL)
+          """.trimIndent(),
+          arrayOf<Any>(
+            cat.id,
+            cat.name,
+            cat.nameEn,
+            cat.iconKey,
+            cat.colorHex,
+            cat.sortOrder,
+            cat.legacyKey,
+            cat.namePlaceholder,
+            cat.placeLabel,
+            if (cat.isIncome) 1 else 0,
+          ),
+        )
+      }
+    }
+
     fun getInstance(context: Context): AppDatabase {
       return INSTANCE
         ?: synchronized(this) {
@@ -341,6 +617,16 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_8_9,
                 MIGRATION_9_10,
                 MIGRATION_10_11,
+                MIGRATION_11_12,
+                MIGRATION_12_13,
+              )
+              .addCallback(
+                object : RoomDatabase.Callback() {
+                  override fun onCreate(db: SupportSQLiteDatabase) {
+                    super.onCreate(db)
+                    seedDefaultCategories(db)
+                  }
+                }
               )
               .build()
               .also { INSTANCE = it }

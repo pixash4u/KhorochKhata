@@ -10,6 +10,8 @@ import com.example.data.ReminderRepeat
 import com.example.ui.theme.AppLanguage
 import com.example.util.ReminderNotificationHelper
 import com.example.util.TaskReminderScheduler
+import com.example.worker.RecurringExecutionCoordinator
+import com.example.worker.RecurringExpenseScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -140,9 +142,42 @@ class BootCompletedReceiver : BroadcastReceiver() {
 
         val items = repo.getAllTodoItemsSnapshot()
         TaskReminderScheduler.rescheduleAllTaskReminders(appCtx, items)
+        RecurringExpenseScheduler.ensureDailyScheduled(appCtx)
+        RecurringExecutionCoordinator.processDueRulesAndReminders(appCtx)
       } finally {
         pendingResult?.finish()
       }
     }
+  }
+}
+
+class RecurringExpenseActionReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    if (intent.action != ACTION_CANCEL_AUTO_EXPENSE) return
+    val expenseId = intent.getLongExtra(EXTRA_EXPENSE_ID, -1L)
+    if (expenseId <= 0L) return
+    val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
+    val appCtx = context.applicationContext
+
+    if (notificationId > 0) {
+      ReminderNotificationHelper.cancelNotificationById(appCtx, notificationId)
+    }
+
+    val pendingResult: PendingResult? = goAsync()
+    CoroutineScope(Dispatchers.IO).launch {
+      try {
+        val db = AppDatabase.getInstance(appCtx)
+        val repo = ExpenseRepository(db)
+        repo.deleteExpenseById(expenseId)
+      } finally {
+        pendingResult?.finish()
+      }
+    }
+  }
+
+  companion object {
+    const val ACTION_CANCEL_AUTO_EXPENSE = "com.example.action.RECURRING_CANCEL_AUTO_EXPENSE"
+    const val EXTRA_EXPENSE_ID = "extra_recurring_expense_id"
+    const val EXTRA_NOTIFICATION_ID = "extra_recurring_notification_id"
   }
 }

@@ -32,6 +32,16 @@ interface ShoppingDao {
   @Query("UPDATE shopping_items SET category = :newKey WHERE category = :oldKey")
   suspend fun reassignCategory(oldKey: String, newKey: String)
 
+  @Query(
+    "UPDATE shopping_items SET categoryId = :newCategoryId, category = :newKey WHERE categoryId = :oldCategoryId OR (:oldKey != '' AND category = :oldKey)"
+  )
+  suspend fun reassignCategoryById(
+    oldCategoryId: Long,
+    oldKey: String,
+    newCategoryId: Long,
+    newKey: String,
+  )
+
   @Query("DELETE FROM shopping_items")
   suspend fun clearAllShoppingItems()
 }

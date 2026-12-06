@@ -8,9 +8,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
-val HindSiliguriFontFamily = FontFamily(Font(R.font.hind_siliguri, FontWeight.Normal))
+val HindSiliguriFontFamily =
+  FontFamily(
+    Font(R.font.hind_siliguri, FontWeight.Normal),
+    Font(R.font.hind_siliguri, FontWeight.Medium),
+    Font(R.font.hind_siliguri, FontWeight.SemiBold),
+    Font(R.font.hind_siliguri, FontWeight.Bold),
+  )
 
-val NotoSansBengaliFontFamily = FontFamily(Font(R.font.noto_sans_bengali, FontWeight.Normal))
+val NotoSansBengaliFontFamily = HindSiliguriFontFamily
 
 val AppTypography =
   Typography(
@@ -18,8 +24,8 @@ val AppTypography =
       TextStyle(
         fontFamily = HindSiliguriFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 34.sp,
-        lineHeight = 42.sp,
+        fontSize = 32.sp,
+        lineHeight = 40.sp,
       ),
     headlineMedium =
       TextStyle(
@@ -51,28 +57,28 @@ val AppTypography =
       ),
     titleSmall =
       TextStyle(
-        fontFamily = NotoSansBengaliFontFamily,
+        fontFamily = HindSiliguriFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
         lineHeight = 20.sp,
       ),
     bodyLarge =
       TextStyle(
-        fontFamily = NotoSansBengaliFontFamily,
+        fontFamily = HindSiliguriFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 16.sp,
         lineHeight = 24.sp,
       ),
     bodyMedium =
       TextStyle(
-        fontFamily = NotoSansBengaliFontFamily,
+        fontFamily = HindSiliguriFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 20.sp,
       ),
     bodySmall =
       TextStyle(
-        fontFamily = NotoSansBengaliFontFamily,
+        fontFamily = HindSiliguriFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
         lineHeight = 16.sp,
@@ -86,14 +92,14 @@ val AppTypography =
       ),
     labelMedium =
       TextStyle(
-        fontFamily = NotoSansBengaliFontFamily,
+        fontFamily = HindSiliguriFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp,
       ),
     labelSmall =
       TextStyle(
-        fontFamily = NotoSansBengaliFontFamily,
+        fontFamily = HindSiliguriFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 14.sp,

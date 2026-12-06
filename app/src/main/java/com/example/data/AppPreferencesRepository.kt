@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.ui.theme.AppLanguage
 import kotlinx.coroutines.flow.Flow
@@ -53,8 +54,16 @@ class AppPreferencesRepository(private val context: Context) {
   private val keyExpenseDraft = stringPreferencesKey("expense_draft")
   private val keyHasAskedNotificationPermission =
     booleanPreferencesKey("has_asked_notification_permission")
+  private val keyCategoryBudgetAlertsEnabled =
+    booleanPreferencesKey("category_budget_alerts_enabled")
+  private val keyTriggeredCategoryBudgetAlerts =
+    stringSetPreferencesKey("triggered_category_budget_alerts")
+  private val keyIncomeDraft = stringPreferencesKey("income_draft")
 
   private fun editDraftKey(expenseId: Long) = stringPreferencesKey("expense_edit_draft_$expenseId")
+
+  private fun incomeEditDraftKey(incomeId: Long) =
+    stringPreferencesKey("income_edit_draft_$incomeId")
 
   val isDarkMode: Flow<Boolean?> =
     context.appPreferencesDataStore.data.map { prefs -> prefs[keyDarkMode] }
@@ -105,6 +114,36 @@ class AppPreferencesRepository(private val context: Context) {
   val hasAskedNotificationPermission: Flow<Boolean> =
     context.appPreferencesDataStore.data.map { prefs ->
       prefs[keyHasAskedNotificationPermission] ?: false
+    }
+
+  val categoryBudgetAlertsEnabled: Flow<Boolean> =
+    context.appPreferencesDataStore.data.map { prefs ->
+      prefs[keyCategoryBudgetAlertsEnabled] ?: true
+    }
+
+  val triggeredCategoryBudgetAlerts: Flow<Set<String>> =
+    context.appPreferencesDataStore.data.map { prefs ->
+      prefs[keyTriggeredCategoryBudgetAlerts] ?: emptySet()
+    }
+
+  val incomeDraft: Flow<IncomeDraft?> =
+    context.appPreferencesDataStore.data.map { prefs ->
+      IncomeDraftCodec.decode(prefs[keyIncomeDraft])?.takeIf { it.hasAnyUserData() }
+    }
+
+  val incomeEditDrafts: Flow<Map<Long, IncomeDraft>> =
+    context.appPreferencesDataStore.data.map { prefs ->
+      buildMap {
+        prefs.asMap().forEach { (prefKey, value) ->
+          if (prefKey.name.startsWith("income_edit_draft_") && value is String) {
+            val id = prefKey.name.removePrefix("income_edit_draft_").toLongOrNull()
+            val draft = IncomeDraftCodec.decode(value)
+            if (id != null && draft != null) {
+              put(id, draft)
+            }
+          }
+        }
+      }
     }
 
   val expenseEditDrafts: Flow<Map<Long, ExpenseDraft>> =
@@ -290,10 +329,17 @@ class AppPreferencesRepository(private val context: Context) {
   suspend fun replaceDraftsFromBackup(
     newDraft: ExpenseDraft?,
     editDrafts: Map<Long, ExpenseDraft>,
+    newIncomeDraft: IncomeDraft? = null,
+    incomeEditDrafts: Map<Long, IncomeDraft> = emptyMap(),
   ) {
     context.appPreferencesDataStore.edit { prefs ->
       prefs.asMap().keys
-        .filter { it.name == "expense_draft" || it.name.startsWith("expense_edit_draft_") }
+        .filter {
+          it.name == "expense_draft" ||
+            it.name.startsWith("expense_edit_draft_") ||
+            it.name == "income_draft" ||
+            it.name.startsWith("income_edit_draft_")
+        }
         .forEach { prefs.remove(it) }
       if (newDraft != null && newDraft.hasAnyUserData()) {
         prefs[keyExpenseDraft] = ExpenseDraftCodec.encode(newDraft)
@@ -301,7 +347,61 @@ class AppPreferencesRepository(private val context: Context) {
       editDrafts.forEach { (id, draft) ->
         prefs[editDraftKey(id)] = ExpenseDraftCodec.encode(draft)
       }
+      if (newIncomeDraft != null && newIncomeDraft.hasAnyUserData()) {
+        prefs[keyIncomeDraft] = IncomeDraftCodec.encode(newIncomeDraft)
+      }
+      incomeEditDrafts.forEach { (id, draft) ->
+        prefs[incomeEditDraftKey(id)] = IncomeDraftCodec.encode(draft)
+      }
     }
+  }
+
+  suspend fun saveIncomeDraft(draft: IncomeDraft?) {
+    context.appPreferencesDataStore.edit { prefs ->
+      if (draft != null && draft.hasAnyUserData()) {
+        prefs[keyIncomeDraft] = IncomeDraftCodec.encode(draft)
+      } else {
+        prefs.remove(keyIncomeDraft)
+      }
+    }
+  }
+
+  suspend fun clearIncomeDraft() {
+    context.appPreferencesDataStore.edit { prefs -> prefs.remove(keyIncomeDraft) }
+  }
+
+  suspend fun saveEditIncomeDraft(incomeId: Long, draft: IncomeDraft?) {
+    val key = incomeEditDraftKey(incomeId)
+    context.appPreferencesDataStore.edit { prefs ->
+      if (draft != null) {
+        prefs[key] = IncomeDraftCodec.encode(draft)
+      } else {
+        prefs.remove(key)
+      }
+    }
+  }
+
+  suspend fun clearEditIncomeDraft(incomeId: Long) {
+    val key = incomeEditDraftKey(incomeId)
+    context.appPreferencesDataStore.edit { prefs -> prefs.remove(key) }
+  }
+
+  suspend fun setCategoryBudgetAlertsEnabled(enabled: Boolean) {
+    context.appPreferencesDataStore.edit { prefs ->
+      prefs[keyCategoryBudgetAlertsEnabled] = enabled
+    }
+  }
+
+  suspend fun markCategoryBudgetAlertTriggered(alertKey: String): Boolean {
+    var newlyAdded = false
+    context.appPreferencesDataStore.edit { prefs ->
+      val current = prefs[keyTriggeredCategoryBudgetAlerts]?.toMutableSet() ?: mutableSetOf()
+      if (current.add(alertKey)) {
+        newlyAdded = true
+        prefs[keyTriggeredCategoryBudgetAlerts] = current
+      }
+    }
+    return newlyAdded
   }
 
   suspend fun setHasAskedNotificationPermission(asked: Boolean = true) {
@@ -332,9 +432,13 @@ class AppPreferencesRepository(private val context: Context) {
       prefs[keyAutoBackupFrequency] = AutoBackupFrequency.OFF.key
       prefs.remove(keyCustomCategoriesJson)
       prefs.remove(keyExpenseDraft)
+      prefs.remove(keyIncomeDraft)
+      prefs.remove(keyTriggeredCategoryBudgetAlerts)
       prefs.asMap().keys
         .filter {
-          it.name.startsWith("expense_edit_draft_") || it.name.startsWith("screen_time_")
+          it.name.startsWith("expense_edit_draft_") ||
+            it.name.startsWith("income_edit_draft_") ||
+            it.name.startsWith("screen_time_")
         }
         .forEach { prefs.remove(it) }
     }

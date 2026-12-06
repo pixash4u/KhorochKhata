@@ -127,15 +127,6 @@ fun ShoppingListScreen(
         }
       }
 
-      item(key = "shopping_tip") {
-        Text(
-          text = strings.shoppingTip,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.padding(horizontal = 4.dp),
-        )
-      }
-
       if (uiState.shoppingPending.isEmpty() && uiState.shoppingBought.isEmpty()) {
         item(key = "empty_shopping") {
           Card(
@@ -161,11 +152,6 @@ fun ShoppingListScreen(
                 text = strings.emptyShoppingTitle,
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
-              )
-              Text(
-                text = strings.emptyShoppingDesc,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
           }

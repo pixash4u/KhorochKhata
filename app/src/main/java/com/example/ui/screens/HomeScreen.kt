@@ -1,10 +1,12 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,21 +22,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.HighlightOff
-import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -47,7 +44,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.animation.core.tween
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -58,21 +54,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.data.ExpenseCategory
 import com.example.data.ExpenseEntity
-import com.example.ui.components.BudgetProgressCard
+import com.example.data.MonthlyBudgetEntity
 import com.example.ui.components.ExpenseRowCard
+import com.example.ui.theme.AppLanguage
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalAppStrings
+import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.viewmodel.ExpenseTrackerUiState
 import com.example.util.BengaliFormatters
 
@@ -112,67 +112,97 @@ fun HomeScreen(
     LazyColumn(
       modifier = Modifier.fillMaxSize().widthIn(max = 680.dp),
       contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
+      verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-      // 0. Personalized Greeting
-      if (uiState.profileName.isNotBlank()) {
-        item(key = "home_greeting") {
+      // 1. White 24dp rounded Budget Ring + Today / Remaining Summary Card + 1 muted line under it
+      item(key = "home_summary_card") {
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          HomeBudgetRingCard(
+            todayTotal = uiState.todayTotal,
+            monthlyTotal = uiState.monthlyTotal,
+            budget = uiState.monthlyBudget,
+            progressRatio = uiState.budgetProgressRatio,
+            isWarning80 = uiState.isBudgetWarning80,
+            isExceeded = uiState.isBudgetExceeded,
+            onSetOrEditBudget = onSetOrEditBudget,
+          )
+
+          val budgetLimit = uiState.monthlyBudget?.limitAmount
+          if (budgetLimit != null && budgetLimit > 0.0) {
+            val remaining = (budgetLimit - uiState.monthlyTotal).coerceAtLeast(0.0)
+            val daysLeft =
+              BengaliFormatters.remainingDaysInMonth(uiState.selectedYearMonth, uiState.todayIso)
+            val budgetStr = BengaliFormatters.formatTaka(budgetLimit, language = lang)
+            val mutedLine =
+              if (daysLeft > 0) {
+                val dailyAllowance = remaining / daysLeft.toDouble()
+                val daysStr = BengaliFormatters.formatInt(daysLeft, lang)
+                val dailyStr = BengaliFormatters.formatTaka(dailyAllowance, language = lang)
+                if (lang == AppLanguage.ENGLISH) {
+                  "Monthly budget $budgetStr · $dailyStr/day for $daysStr days left"
+                } else {
+                  "মাসের বাজেট $budgetStr · আর $daysStr দিনে দিনে $dailyStr করে চলবে"
+                }
+              } else {
+                if (lang == AppLanguage.ENGLISH) "Monthly budget $budgetStr"
+                else "মাসের বাজেট $budgetStr"
+              }
+
+            Text(
+              text = mutedLine,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("home_budget_muted_line"),
+            )
+
+            if (uiState.monthlyTotal > budgetLimit) {
+              Text(
+                text = strings.homeMonthlyBudgetExceededWarning,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("home_budget_exceeded_warning"),
+              )
+            }
+          }
+
+          val incomeStr = BengaliFormatters.formatTaka(uiState.monthlyIncomeTotal, language = lang)
+          val savingsStr = BengaliFormatters.formatTaka(uiState.monthlySavings, language = lang)
+          val fullSavingsLine = String.format(strings.homeIncomeSavingsFormat, incomeStr, savingsStr)
+          val isNegativeSavings = uiState.monthlySavings < 0.0
+          val errorColor = MaterialTheme.colorScheme.error
+          val annotatedSavingsLine = buildAnnotatedString {
+            append(fullSavingsLine)
+            if (isNegativeSavings) {
+              val idx = fullSavingsLine.lastIndexOf(savingsStr)
+              if (idx >= 0) {
+                addStyle(
+                  SpanStyle(color = errorColor, fontWeight = FontWeight.SemiBold),
+                  start = idx,
+                  end = idx + savingsStr.length,
+                )
+              }
+            }
+          }
           Text(
-            text = "${strings.homeGreetingPrefix} ${uiState.profileName.trim()}",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(horizontal = 4.dp).testTag("home_greeting_text"),
+            text = annotatedSavingsLine,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("home_income_savings_line"),
           )
         }
       }
 
-      // 1. Today's Total Hero Card
-      item(key = "hero_today") {
-        TodayHeroCard(
-          todayIso = uiState.todayIso,
-          todayTotal = uiState.todayTotal,
-          todayNeeded = uiState.todayNeededTotal,
-          todayUnneeded = uiState.todayUnneededTotal,
-          todayCount = uiState.todayExpenses.size,
-        )
-      }
-
-      // 2. Monthly Budget Progress Strip (with 80% warning)
-      item(key = "home_budget") {
-        BudgetProgressCard(
-          yearMonth = uiState.selectedYearMonth,
-          monthlyTotal = uiState.monthlyTotal,
-          budget = uiState.monthlyBudget,
-          progressRatio = uiState.budgetProgressRatio,
-          isWarning80 = uiState.isBudgetWarning80,
-          isExceeded = uiState.isBudgetExceeded,
-          onSetOrEditBudget = onSetOrEditBudget,
-        )
-      }
-
-      // 3. Today vs Monthly Filter Switch + Search Bar + Month Picker
+      // 2. Segmented Switch ("আজ | এই মাস") + Search Bar + Month Selector / Category Filters
       item(key = "filter_controls") {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            HomeModeTabButton(
-              title =
-                "${strings.todayExpensesTab} (${BengaliFormatters.formatInt(uiState.todayExpenses.size, lang)})",
-              selected = !uiState.homeShowAllMonth,
-              onClick = { onToggleShowAllMonth(false) },
-              modifier = Modifier.weight(1f).testTag("tab_today_expenses"),
-            )
-            HomeModeTabButton(
-              title =
-                "${strings.monthAllTab} (${BengaliFormatters.formatInt(uiState.monthlyExpenses.size, lang)})",
-              selected = uiState.homeShowAllMonth,
-              onClick = { onToggleShowAllMonth(true) },
-              modifier = Modifier.weight(1f).testTag("tab_month_expenses"),
-            )
-          }
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          HomeSegmentedModeSwitch(
+            showAllMonth = uiState.homeShowAllMonth,
+            onToggleShowAllMonth = onToggleShowAllMonth,
+          )
 
           OutlinedTextField(
             value = uiState.searchQuery,
@@ -193,7 +223,7 @@ fun HomeScreen(
                     focusManager.clearFocus()
                     keyboardController?.hide()
                   },
-                  modifier = Modifier.testTag("clear_search_button"),
+                  modifier = Modifier.minimumInteractiveComponentSize().testTag("clear_search_button"),
                 ) {
                   Icon(
                     imageVector = Icons.Rounded.Close,
@@ -237,7 +267,7 @@ fun HomeScreen(
                   onClick = { onSelectCategoryFilter(null) },
                   label = { Text(strings.allCategoriesChip) },
                 )
-                uiState.categories.forEach { cat ->
+                uiState.visibleCategories.forEach { cat ->
                   FilterChip(
                     selected = uiState.selectedCategoryFilterKey == cat.key,
                     onClick = { onSelectCategoryFilter(cat.key) },
@@ -250,10 +280,10 @@ fun HomeScreen(
         }
       }
 
-      // 4. Section Header
+      // 3. Section Header
       item(key = "section_header") {
         Row(
-          modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -264,7 +294,8 @@ fun HomeScreen(
               } else {
                 strings.todayExpensesHeading
               },
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground,
           )
           if (displayedExpenses.isNotEmpty()) {
@@ -280,7 +311,7 @@ fun HomeScreen(
         }
       }
 
-      // 5. Expenses List or Empty State
+      // 4. Expenses List (grouped white card with hairline dividers) or Empty State
       if (displayedExpenses.isEmpty()) {
         item(key = "empty_expenses") {
           EmptyExpensesCard(
@@ -291,15 +322,30 @@ fun HomeScreen(
           )
         }
       } else {
-        items(items = visibleExpenses, key = { it.id }) { expense ->
-          ExpenseRowCard(
-            expense = expense,
-            categories = uiState.categories,
-            showFullDate = uiState.homeShowAllMonth,
-            onEdit = { onEditExpense(expense) },
-            onDelete = { onDeleteExpense(expense) },
-          )
+        item(key = "expenses_grouped_list") {
+          Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+          ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+              visibleExpenses.forEachIndexed { index, expense ->
+                ExpenseRowCard(
+                  expense = expense,
+                  categories = uiState.categories,
+                  showFullDate = uiState.homeShowAllMonth,
+                  onEdit = { onEditExpense(expense) },
+                  onDelete = { onDeleteExpense(expense) },
+                  asGroupedRow = true,
+                  showDivider = index < visibleExpenses.lastIndex,
+                )
+              }
+            }
+          }
         }
+
         if (displayedExpenses.size > visibleExpenses.size) {
           item(key = "home_load_more") {
             Box(
@@ -321,197 +367,215 @@ fun HomeScreen(
 }
 
 @Composable
-private fun TodayHeroCard(
-  todayIso: String,
+private fun HomeBudgetRingCard(
   todayTotal: Double,
-  todayNeeded: Double,
-  todayUnneeded: Double,
-  todayCount: Int,
+  monthlyTotal: Double,
+  budget: MonthlyBudgetEntity?,
+  progressRatio: Float,
+  isWarning80: Boolean,
+  isExceeded: Boolean,
+  onSetOrEditBudget: () -> Unit,
 ) {
   val strings = LocalAppStrings.current
   val lang = LocalAppLanguage.current
-  val heroGradient =
-    Brush.linearGradient(
-      colors =
-        listOf(
-          MaterialTheme.colorScheme.primary,
-          MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-        )
-    )
-  val onPrimary = MaterialTheme.colorScheme.onPrimary
+  val semantic = LocalSemanticColors.current
 
-  Box(
-    modifier =
-      Modifier.fillMaxWidth()
-        .clip(RoundedCornerShape(26.dp))
-        .background(heroGradient)
-        .padding(20.dp)
-        .testTag("today_total_card")
+  val hasBudget = budget != null && budget.limitAmount > 0.0
+  val trackColor = MaterialTheme.colorScheme.secondaryContainer
+  val ringColor =
+    when {
+      isExceeded -> MaterialTheme.colorScheme.error
+      isWarning80 -> semantic.warningContent
+      else -> MaterialTheme.colorScheme.primary
+    }
+  val sweepRatio = if (hasBudget) progressRatio.coerceIn(0f, 1f) else 0f
+  val pctText =
+    if (hasBudget) BengaliFormatters.formatPercentBengali(progressRatio, lang)
+    else BengaliFormatters.formatPercentBengali(0f, lang)
+
+  Surface(
+    modifier = Modifier.fillMaxWidth().testTag("today_total_card"),
+    shape = RoundedCornerShape(24.dp),
+    color = MaterialTheme.colorScheme.surfaceContainerLow,
+    tonalElevation = 0.dp,
+    shadowElevation = 1.dp,
   ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(20.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+      // Left: Budget Ring (12dp stroke, % spent, "খরচ হয়েছে" under it)
+      Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Text(
-          text = BengaliFormatters.formatBengaliDate(todayIso, lang),
-          style = MaterialTheme.typography.labelLarge,
-          color = onPrimary.copy(alpha = 0.9f),
-        )
-        Surface(
-          color = onPrimary.copy(alpha = 0.16f),
-          shape = CircleShape,
+        Box(
+          modifier = Modifier.size(108.dp),
+          contentAlignment = Alignment.Center,
         ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.OfflinePin,
-              contentDescription = null,
-              tint = onPrimary,
-              modifier = Modifier.size(14.dp),
+          Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokePx = 12.dp.toPx()
+            drawArc(
+              color = trackColor,
+              startAngle = 0f,
+              sweepAngle = 360f,
+              useCenter = false,
+              style = Stroke(width = strokePx, cap = StrokeCap.Round),
+            )
+            if (sweepRatio > 0f) {
+              drawArc(
+                color = ringColor,
+                startAngle = -90f,
+                sweepAngle = 360f * sweepRatio,
+                useCenter = false,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round),
+              )
+            }
+          }
+          Text(
+            text = pctText,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+        }
+        Text(
+          text = strings.spentRingCaption,
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          textAlign = TextAlign.Center,
+        )
+      }
+
+      // Right: Stacked Today Total & Remaining Budget
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = strings.todayShortLabel,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Text(
+            text = BengaliFormatters.formatTaka(todayTotal, language = lang),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("today_total_amount"),
+          )
+        }
+
+        Column(
+          modifier =
+            Modifier.fillMaxWidth()
+              .clip(RoundedCornerShape(12.dp))
+              .clickable(onClick = onSetOrEditBudget)
+              .minimumInteractiveComponentSize()
+              .padding(vertical = 2.dp)
+              .testTag("set_budget_button"),
+          verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+          if (hasBudget && budget != null) {
+            val remaining = budget.limitAmount - monthlyTotal
+            val isOver = remaining < 0.0
+            Text(
+              text = if (isOver) strings.overBudgetLabel else strings.budgetRemainingShortLabel,
+              style = MaterialTheme.typography.labelLarge,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-              text = strings.offlineBadge,
-              style = MaterialTheme.typography.labelSmall,
-              color = onPrimary,
+              text =
+                BengaliFormatters.formatTaka(kotlin.math.abs(remaining), language = lang),
+              style = MaterialTheme.typography.headlineMedium,
+              fontWeight = FontWeight.Bold,
+              color =
+                if (isOver) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.primary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          } else {
+            Text(
+              text = strings.budgetRemainingShortLabel,
+              style = MaterialTheme.typography.labelLarge,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+              text = strings.setBudgetShort,
+              style = MaterialTheme.typography.titleLarge,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.primary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
           }
         }
       }
-
-      Spacer(modifier = Modifier.height(10.dp))
-
-      Text(
-        text = strings.todayTotalLabel,
-        style = MaterialTheme.typography.titleMedium,
-        color = onPrimary.copy(alpha = 0.92f),
-      )
-
-      Spacer(modifier = Modifier.height(4.dp))
-
-      Row(
-        verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        Text(
-          text = BengaliFormatters.formatTaka(todayTotal, language = lang),
-          style = MaterialTheme.typography.displaySmall,
-          fontWeight = FontWeight.Bold,
-          color = onPrimary,
-          modifier = Modifier.testTag("today_total_amount"),
-        )
-        Text(
-          text = "(${BengaliFormatters.formatInt(todayCount, lang)}${strings.entriesCountSuffix})",
-          style = MaterialTheme.typography.bodyMedium,
-          color = onPrimary.copy(alpha = 0.85f),
-          modifier = Modifier.padding(bottom = 6.dp),
-        )
-      }
-
-      Spacer(modifier = Modifier.height(14.dp))
-
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        HeroStatPill(
-          icon = Icons.Rounded.CheckCircle,
-          label = strings.neededLabel,
-          amount = todayNeeded,
-          bg = Color.White.copy(alpha = 0.16f),
-          fg = onPrimary,
-          modifier = Modifier.weight(1f),
-        )
-        HeroStatPill(
-          icon = Icons.Rounded.HighlightOff,
-          label = strings.unneededLabel,
-          amount = todayUnneeded,
-          bg = Color.White.copy(alpha = 0.16f),
-          fg = onPrimary,
-          modifier = Modifier.weight(1f),
-        )
-      }
     }
   }
 }
 
 @Composable
-private fun HeroStatPill(
-  icon: androidx.compose.ui.graphics.vector.ImageVector,
-  label: String,
-  amount: Double,
-  bg: Color,
-  fg: Color,
-  modifier: Modifier = Modifier,
+private fun HomeSegmentedModeSwitch(
+  showAllMonth: Boolean,
+  onToggleShowAllMonth: (Boolean) -> Unit,
 ) {
-  val lang = LocalAppLanguage.current
+  val strings = LocalAppStrings.current
   Surface(
-    color = bg,
-    shape = RoundedCornerShape(14.dp),
-    modifier = modifier,
+    shape = RoundedCornerShape(50),
+    color = MaterialTheme.colorScheme.surfaceContainer,
+    modifier = Modifier.fillMaxWidth().height(48.dp),
   ) {
     Row(
-      modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      modifier = Modifier.fillMaxSize().padding(4.dp),
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-      Icon(
-        imageVector = icon,
-        contentDescription = null,
-        tint = fg,
-        modifier = Modifier.size(16.dp),
+      SegmentedOptionPill(
+        label = strings.homeTodayPill,
+        selected = !showAllMonth,
+        onClick = { onToggleShowAllMonth(false) },
+        modifier = Modifier.weight(1f).testTag("tab_today_expenses"),
       )
-      Column {
-        Text(
-          text = label,
-          style = MaterialTheme.typography.labelSmall,
-          color = fg.copy(alpha = 0.85f),
-        )
-        Text(
-          text = BengaliFormatters.formatTaka(amount, language = lang),
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.Bold,
-          color = fg,
-        )
-      }
+      SegmentedOptionPill(
+        label = strings.homeMonthPill,
+        selected = showAllMonth,
+        onClick = { onToggleShowAllMonth(true) },
+        modifier = Modifier.weight(1f).testTag("tab_month_expenses"),
+      )
     }
   }
 }
 
 @Composable
-private fun HomeModeTabButton(
-  title: String,
+private fun SegmentedOptionPill(
+  label: String,
   selected: Boolean,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   Surface(
     onClick = onClick,
-    modifier = modifier.height(48.dp),
-    shape = RoundedCornerShape(14.dp),
+    shape = RoundedCornerShape(50),
     color =
-      if (selected) MaterialTheme.colorScheme.primaryContainer
-      else MaterialTheme.colorScheme.surfaceContainerLow,
-    border =
-      BorderStroke(
-        width = if (selected) 1.5.dp else 1.dp,
-        color =
-          if (selected) MaterialTheme.colorScheme.primary
-          else MaterialTheme.colorScheme.outlineVariant,
-      ),
+      if (selected) MaterialTheme.colorScheme.primary
+      else androidx.compose.ui.graphics.Color.Transparent,
+    modifier = modifier.fillMaxSize(),
   ) {
-    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
       Text(
-        text = title,
+        text = label,
         style = MaterialTheme.typography.labelLarge,
         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
         color =
-          if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+          if (selected) MaterialTheme.colorScheme.onPrimary
           else MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
     }
   }
@@ -590,7 +654,7 @@ private fun EmptyExpensesCard(
   val strings = LocalAppStrings.current
   Card(
     modifier = Modifier.fillMaxWidth(),
-    shape = RoundedCornerShape(22.dp),
+    shape = RoundedCornerShape(20.dp),
     colors =
       CardDefaults.cardColors(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -599,14 +663,14 @@ private fun EmptyExpensesCard(
     Column(
       modifier = Modifier.fillMaxWidth().padding(28.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(10.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       Icon(
         imageVector =
           if (isSearchActive) Icons.Rounded.Search else Icons.AutoMirrored.Rounded.ReceiptLong,
         contentDescription = null,
         tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-        modifier = Modifier.size(48.dp),
+        modifier = Modifier.size(44.dp),
       )
       Text(
         text =
@@ -619,13 +683,6 @@ private fun EmptyExpensesCard(
         textAlign = TextAlign.Center,
         color = MaterialTheme.colorScheme.onSurface,
       )
-      Text(
-        text = if (isSearchActive) strings.noSearchResultsTip else strings.emptyExpensesTip,
-        style = MaterialTheme.typography.bodySmall,
-        textAlign = TextAlign.Center,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-      Spacer(modifier = Modifier.height(4.dp))
       if (isSearchActive) {
         OutlinedButton(
           onClick = onClearSearch,

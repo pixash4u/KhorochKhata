@@ -90,10 +90,12 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.CategoryCatalog
 import com.example.data.ExpenseEntity
+import com.example.data.IncomeEntity
 import com.example.data.ShoppingItemEntity
 import com.example.ui.components.BudgetSetDialog
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.ExpenseEntrySheet
+import com.example.ui.components.MonthlyPdfDialog
 import com.example.ui.components.NotificationPermissionDialog
 import com.example.ui.components.NotificationPermissionRationaleDialog
 import com.example.ui.components.ProfileAvatar
@@ -117,6 +119,7 @@ const val ROUTE_TASKS = "tasks"
 const val ROUTE_REPORT = "report"
 const val ROUTE_SETTINGS = "settings"
 const val ROUTE_PROFILE = "profile"
+const val ROUTE_RECURRING = "recurring"
 
 private data class NavDestinationItem(
   val route: String,
@@ -167,8 +170,11 @@ fun KhorochKhataApp(
   onConsumeRequestedRoute: () -> Unit = {},
   requestedTaskId: Long? = null,
   onConsumeRequestedTaskId: () -> Unit = {},
+  requestedEditExpenseId: Long? = null,
+  onConsumeRequestedEditExpenseId: () -> Unit = {},
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  val pdfReportState by viewModel.pdfReportState.collectAsStateWithLifecycle()
   val systemDark = isSystemInDarkTheme()
   val isDark = uiState.isDarkModePreference ?: systemDark
   val lifecycleOwner = LocalLifecycleOwner.current
@@ -179,7 +185,10 @@ fun KhorochKhataApp(
       when (event) {
         Lifecycle.Event.ON_STOP -> viewModel.onAppBackgrounded()
         Lifecycle.Event.ON_START -> viewModel.refreshTodayIfNeeded()
-        Lifecycle.Event.ON_RESUME -> viewModel.refreshTodayIfNeeded()
+        Lifecycle.Event.ON_RESUME -> {
+          viewModel.refreshTodayIfNeeded()
+          viewModel.processRecurringExpensesCatchUp()
+        }
         else -> Unit
       }
     }
@@ -196,6 +205,7 @@ fun KhorochKhataApp(
   LaunchedEffect(uiState.isSecurityInitialized, uiState.isAppUnlocked) {
     if (uiState.isSecurityInitialized && uiState.isAppUnlocked) {
       viewModel.triggerAutoBackupIfDueOnLaunch()
+      viewModel.processRecurringExpensesCatchUp()
     }
   }
 
@@ -250,13 +260,16 @@ fun KhorochKhataApp(
 
     var showExpenseSheet by remember { mutableStateOf(false) }
     var editingExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
+    var editingIncome by remember { mutableStateOf<IncomeEntity?>(null) }
     var pendingDeleteExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
+    var pendingDeleteIncome by remember { mutableStateOf<IncomeEntity?>(null) }
 
     var showShoppingDialog by remember { mutableStateOf(false) }
     var editingShoppingItem by remember { mutableStateOf<ShoppingItemEntity?>(null) }
     var showClearBoughtConfirm by rememberSaveable { mutableStateOf(false) }
 
     var showBudgetDialog by rememberSaveable { mutableStateOf(false) }
+    var showPdfDialog by rememberSaveable { mutableStateOf(false) }
 
     var pendingDrivePurpose by remember { mutableStateOf<PendingDrivePurpose?>(null) }
     val driveAuthResolutionLauncher =
@@ -384,6 +397,22 @@ fun KhorochKhataApp(
       }
     }
 
+    LaunchedEffect(requestedEditExpenseId, uiState.isSecurityInitialized, uiState.isAppUnlocked) {
+      val expId = requestedEditExpenseId
+      if (expId != null && uiState.isSecurityInitialized && uiState.isAppUnlocked) {
+        val found =
+          uiState.monthlyExpenses.firstOrNull { it.id == expId }
+            ?: uiState.todayExpenses.firstOrNull { it.id == expId }
+            ?: viewModel.findExpenseById(expId)
+        if (found != null) {
+          editingIncome = null
+          editingExpense = found
+          showExpenseSheet = true
+        }
+        onConsumeRequestedEditExpenseId()
+      }
+    }
+
     val navLabelForRoute: (String) -> String = { route ->
       when (route) {
         ROUTE_HOME -> strings.navHome
@@ -400,7 +429,7 @@ fun KhorochKhataApp(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
       val useNavigationRail = maxWidth >= 600.dp
-      val isFullScreenProfile = currentRoute == ROUTE_PROFILE
+      val isFullScreenProfile = currentRoute == ROUTE_PROFILE || currentRoute == ROUTE_RECURRING
 
       Row(modifier = Modifier.fillMaxSize()) {
         if (useNavigationRail && !isFullScreenProfile) {
@@ -412,6 +441,7 @@ fun KhorochKhataApp(
                 LargeFloatingActionButton(
                   onClick = {
                     editingExpense = null
+                    editingIncome = null
                     showExpenseSheet = true
                   },
                   shape = CircleShape,
@@ -577,18 +607,19 @@ fun KhorochKhataApp(
                   LargeFloatingActionButton(
                     onClick = {
                       editingExpense = null
+                      editingIncome = null
                       showExpenseSheet = true
                     },
                     shape = CircleShape,
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
-                    modifier = Modifier.size(68.dp).testTag("fab_add_expense"),
+                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
+                    modifier = Modifier.size(58.dp).testTag("fab_add_expense"),
                   ) {
                     Icon(
                       imageVector = Icons.Rounded.Add,
                       contentDescription = strings.addExpenseCd,
-                      modifier = Modifier.size(36.dp),
+                      modifier = Modifier.size(30.dp),
                     )
                   }
                   if (uiState.hasUnsavedNewExpenseDraft) {
@@ -621,9 +652,11 @@ fun KhorochKhataApp(
                 onSearchQueryChange = viewModel::setSearchQuery,
                 onQuickAddExpense = {
                   editingExpense = null
+                  editingIncome = null
                   showExpenseSheet = true
                 },
                 onEditExpense = { exp ->
+                  editingIncome = null
                   editingExpense = exp
                   showExpenseSheet = true
                 },
@@ -667,6 +700,17 @@ fun KhorochKhataApp(
                 onSetOrEditBudget = { showBudgetDialog = true },
                 onSelectPieRange = viewModel::setPieChartDateRange,
                 onSelectCustomPieRange = viewModel::setPieChartCustomDateRange,
+                onOpenPdfDialog = {
+                  viewModel.resetPdfReportState()
+                  showPdfDialog = true
+                },
+                onUpdateCategoryBudget = viewModel::updateCategoryBudget,
+                onEditIncome = { inc ->
+                  editingExpense = null
+                  editingIncome = inc
+                  showExpenseSheet = true
+                },
+                onDeleteIncome = { inc -> pendingDeleteIncome = inc },
               )
             }
             composable(ROUTE_SETTINGS) {
@@ -691,8 +735,15 @@ fun KhorochKhataApp(
                 onPrepareRestoreUri = viewModel::prepareRestoreFromUri,
                 onConfirmRestore = viewModel::confirmRestore,
                 onCancelRestore = viewModel::cancelRestore,
-                onSaveCustomCategory = viewModel::saveCustomCategory,
-                onDeleteOrResetCategory = viewModel::deleteOrResetCategory,
+                onSaveCategory = viewModel::saveCategory,
+                onToggleCategoryHidden = viewModel::toggleCategoryHidden,
+                onReorderCategories = viewModel::reorderCategories,
+                onDeleteCategoryAndReassign = viewModel::deleteCustomCategoryAndReassign,
+                onResetDefaultCategory = viewModel::resetDefaultCategory,
+                onOpenPdfDialog = {
+                  viewModel.resetPdfReportState()
+                  showPdfDialog = true
+                },
                 onRequestNotificationPermission = requestNotificationPermissionExplicit,
                 onShowMessage = { msg ->
                   coroutineScope.launch {
@@ -700,6 +751,33 @@ fun KhorochKhataApp(
                     snackbarHostState.showSnackbar(msg)
                   }
                 },
+                onOpenRecurringExpenses = {
+                  navController.navigate(ROUTE_RECURRING) { launchSingleTop = true }
+                },
+                onSetCategoryBudgetAlertsEnabled = viewModel::setCategoryBudgetAlertsEnabled,
+                onSaveCategoryWithType = { id, key, bn, en, icon, color, place, placeholder, isInc ->
+                  viewModel.saveCategory(
+                    editingId = id,
+                    editingKey = key,
+                    nameBn = bn,
+                    nameEn = en,
+                    iconKey = icon,
+                    colorHex = color,
+                    placeLabel = place,
+                    namePlaceholder = placeholder,
+                    isIncome = isInc,
+                  )
+                },
+                onUpdateCategoryBudget = viewModel::updateCategoryBudget,
+              )
+            }
+            composable(ROUTE_RECURRING) {
+              RecurringExpensesScreen(
+                uiState = uiState,
+                onNavigateBack = { navController.popBackStack() },
+                onSaveRule = viewModel::saveRecurringRule,
+                onTogglePaused = viewModel::toggleRecurringRulePaused,
+                onDeleteRule = viewModel::deleteRecurringRule,
               )
             }
             composable(ROUTE_PROFILE) {
@@ -743,11 +821,24 @@ fun KhorochKhataApp(
       if (showExpenseSheet) {
         val targetDraft =
           editingExpense?.let { uiState.editExpenseDrafts[it.id] } ?: uiState.newExpenseDraft
+        val targetIncomeDraft =
+          editingIncome?.let { uiState.editIncomeDrafts[it.id] } ?: uiState.newIncomeDraft
         ExpenseEntrySheet(
           editingExpense = editingExpense,
           restoredDraft = targetDraft,
-          categories = uiState.categories,
+          categories = uiState.entryCategories,
+          fullCategories = uiState.categories,
           recentExpenseSuggestions = uiState.recentExpenseSuggestions,
+          onCreateCategory = { nameBn, nameEn, iconKey, colorHex, placeLabel, namePlaceholder ->
+            viewModel.createOrUpdateCategorySuspend(
+              nameBn = nameBn,
+              nameEn = nameEn,
+              iconKey = iconKey,
+              colorHex = colorHex,
+              placeLabel = placeLabel,
+              namePlaceholder = namePlaceholder,
+            )
+          },
           onDraftChange = { draft ->
             viewModel.saveExpenseDraft(editingExpense?.id, draft)
           },
@@ -757,11 +848,56 @@ fun KhorochKhataApp(
           onDismiss = {
             showExpenseSheet = false
             editingExpense = null
+            editingIncome = null
           },
           onSave = { id, amount, itemName, categoryKey, place, note, dateIso, isNeeded ->
             viewModel.saveExpense(id, amount, itemName, categoryKey, place, note, dateIso, isNeeded)
             showExpenseSheet = false
             editingExpense = null
+            editingIncome = null
+          },
+          editingIncome = editingIncome,
+          restoredIncomeDraft = targetIncomeDraft,
+          incomeCategories = uiState.entryIncomeCategories,
+          fullIncomeCategories = uiState.incomeCategories,
+          onCreateIncomeCategory = { nameBn, nameEn, iconKey, colorHex, placeLabel, namePlaceholder ->
+            viewModel.createOrUpdateCategorySuspend(
+              nameBn = nameBn,
+              nameEn = nameEn,
+              iconKey = iconKey,
+              colorHex = colorHex,
+              placeLabel = placeLabel,
+              namePlaceholder = namePlaceholder,
+              isIncome = true,
+            )
+          },
+          onIncomeDraftChange = { draft ->
+            viewModel.saveIncomeDraft(editingIncome?.id, draft)
+          },
+          onClearIncomeDraft = {
+            viewModel.clearIncomeDraft(editingIncome?.id)
+          },
+          onSaveIncome = { id, amount, sourceName, categoryKey, note, dateIso ->
+            viewModel.saveIncome(id, amount, sourceName, categoryKey, note, dateIso)
+            showExpenseSheet = false
+            editingExpense = null
+            editingIncome = null
+          },
+          onSaveExpenseWithRepeat = { id, amount, itemName, categoryKey, place, note, dateIso, isNeeded, repeatMonthly ->
+            viewModel.saveExpense(
+              editingId = id,
+              amount = amount,
+              itemName = itemName,
+              categoryKey = categoryKey,
+              place = place,
+              note = note,
+              dateIso = dateIso,
+              isNeeded = isNeeded,
+              repeatMonthly = repeatMonthly,
+            )
+            showExpenseSheet = false
+            editingExpense = null
+            editingIncome = null
           },
         )
       }
@@ -769,7 +905,7 @@ fun KhorochKhataApp(
       if (showShoppingDialog) {
         ShoppingItemDialog(
           editingItem = editingShoppingItem,
-          categories = uiState.categories,
+          categories = uiState.visibleCategories,
           onDismiss = {
             showShoppingDialog = false
             editingShoppingItem = null
@@ -794,10 +930,25 @@ fun KhorochKhataApp(
         )
       }
 
+      if (showPdfDialog) {
+        MonthlyPdfDialog(
+          initialYearMonth = uiState.selectedYearMonth,
+          pdfState = pdfReportState,
+          onGeneratePdf = { ym, includeList ->
+            viewModel.generateMonthlyPdfReport(context, ym, includeList)
+          },
+          onResetState = viewModel::resetPdfReportState,
+          onSuppressNextAutoLock = viewModel::suppressNextAutoLock,
+          onNotifyMessage = viewModel::notifySnackbarMessage,
+          onDismiss = { showPdfDialog = false },
+        )
+      }
+
       pendingDeleteExpense?.let { exp ->
         val amountText = BengaliFormatters.formatTaka(exp.amount, language = lang)
         val resolvedCatLabel =
-          CategoryCatalog.resolve(exp.category, uiState.customCategoryConfigs).label(lang)
+          CategoryCatalog.resolveForExpense(exp.categoryId, exp.category, uiState.categories)
+            .label(lang)
         val entryLabel = exp.itemName.ifBlank { resolvedCatLabel }
         DeleteConfirmDialog(
           title = strings.deleteExpenseTitle,
@@ -806,6 +957,23 @@ fun KhorochKhataApp(
           onConfirm = {
             viewModel.deleteExpense(exp)
             pendingDeleteExpense = null
+          },
+        )
+      }
+
+      pendingDeleteIncome?.let { inc ->
+        val amountText = BengaliFormatters.formatTaka(inc.amount, language = lang)
+        val resolvedCatLabel =
+          CategoryCatalog.resolveForIncome(inc.categoryId, inc.category, uiState.incomeCategories)
+            .label(lang)
+        val entryLabel = inc.sourceName.ifBlank { resolvedCatLabel }
+        DeleteConfirmDialog(
+          title = strings.deleteIncomeTitle,
+          message = "$entryLabel ($amountText) ${strings.deleteExpenseWarningSuffix}",
+          onDismiss = { pendingDeleteIncome = null },
+          onConfirm = {
+            viewModel.deleteIncome(inc)
+            pendingDeleteIncome = null
           },
         )
       }

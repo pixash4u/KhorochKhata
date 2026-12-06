@@ -249,6 +249,19 @@ object BengaliFormatters {
     return cal.getActualMaximum(Calendar.DAY_OF_MONTH)
   }
 
+  fun remainingDaysInMonth(yearMonth: String, todayIso: String = currentDateIso()): Int {
+    val totalDays = daysInMonth(yearMonth)
+    val currentYm = yearMonthFromDate(todayIso)
+    return when {
+      yearMonth == currentYm -> {
+        val currentDay = todayIso.takeLast(2).toIntOrNull()?.coerceIn(1, totalDays) ?: 1
+        (totalDays - currentDay + 1).coerceAtLeast(1)
+      }
+      yearMonth > currentYm -> totalDays
+      else -> 0
+    }
+  }
+
   fun formatBengaliDate(
     dateIso: String,
     language: AppLanguage = AppLanguage.BENGALI,
@@ -299,6 +312,16 @@ object BengaliFormatters {
     } else {
       "${bengaliMonths[m - 1]} ${toBengaliInt(y)}"
     }
+  }
+
+  fun formatMonthShort(
+    yearMonth: String,
+    language: AppLanguage = AppLanguage.BENGALI,
+  ): String {
+    val parts = yearMonth.split("-")
+    val m = (parts.getOrNull(1)?.toIntOrNull() ?: 1).coerceIn(1, 12)
+    return if (language == AppLanguage.ENGLISH) englishMonthsShort[m - 1]
+    else bengaliMonthsShort[m - 1]
   }
 
   fun formatPercentBengali(

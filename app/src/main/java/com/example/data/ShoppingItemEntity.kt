@@ -9,6 +9,7 @@ data class ShoppingItemEntity(
   val name: String,
   val estimatedPrice: Double,
   val category: String = ExpenseCategory.GROCERIES.name,
+  val categoryId: Long = 0L,
   val place: String = "",
   val isBought: Boolean = false,
   val linkedExpenseId: Long? = null,

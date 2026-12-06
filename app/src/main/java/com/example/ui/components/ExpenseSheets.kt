@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.HighlightOff
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardHide
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,6 +59,7 @@ import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -65,6 +68,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +81,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -97,6 +102,8 @@ import com.example.data.DraftDateMode
 import com.example.data.ExpenseCategory
 import com.example.data.ExpenseDraft
 import com.example.data.ExpenseEntity
+import com.example.data.IncomeDraft
+import com.example.data.IncomeEntity
 import com.example.data.ShoppingItemEntity
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalAppStrings
@@ -162,46 +169,17 @@ internal fun DiscardChangesDialog(
   )
 }
 
-@OptIn(
-  ExperimentalMaterial3Api::class,
-  ExperimentalLayoutApi::class,
-  ExperimentalFoundationApi::class,
-)
-@Composable
-fun ExpenseEntrySheet(
-  editingExpense: ExpenseEntity?,
-  restoredDraft: ExpenseDraft? = null,
-  categories: List<CategoryItem> = CategoryCatalog.resolveAll(emptyList()),
-  recentExpenseSuggestions: List<ExpenseSuggestion>,
-  onDraftChange: (ExpenseDraft) -> Unit = {},
-  onClearDraft: () -> Unit = {},
-  onDismiss: () -> Unit,
-  onSave: (
-    editingId: Long?,
-    amount: Double,
-    itemName: String,
-    categoryKey: String,
-    place: String,
-    note: String,
-    dateIso: String,
-    isNeeded: Boolean,
-  ) -> Unit,
+@Stable
+private class ExpenseFormHolder(
+  val editingExpense: ExpenseEntity?,
+  val todayIso: String,
+  initialRestoredDraft: ExpenseDraft?,
+  yesterdayIso: String,
+  private val onDraftChange: (ExpenseDraft) -> Unit,
+  private val onClearDraft: () -> Unit,
 ) {
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-  val semantic = LocalSemanticColors.current
-  val strings = LocalAppStrings.current
-  val lang = LocalAppLanguage.current
-  val focusManager = LocalFocusManager.current
-  val keyboardController = LocalSoftwareKeyboardController.current
-  val lifecycleOwner = LocalLifecycleOwner.current
-
-  val todayIso = remember { BengaliFormatters.currentDateIso() }
-  val yesterdayIso = remember { BengaliFormatters.yesterdayDateIso() }
-
-  val initialRestoredDraft = remember(editingExpense?.id) { restoredDraft }
-
-  val initialAmountText =
-    remember(editingExpense?.id) {
+  var amountText by
+    mutableStateOf(
       when {
         initialRestoredDraft != null -> initialRestoredDraft.amountText
         editingExpense != null ->
@@ -209,29 +187,20 @@ fun ExpenseEntrySheet(
           else editingExpense.amount.toString()
         else -> ""
       }
-    }
-  val initialCategoryKey: String? =
-    remember(editingExpense?.id) {
+    )
+  var selectedCategoryKey by
+    mutableStateOf(
       when {
         initialRestoredDraft != null -> initialRestoredDraft.categoryKey
         editingExpense != null -> editingExpense.category
         else -> null
       }
-    }
-  val initialItemName =
-    remember(editingExpense?.id) {
-      initialRestoredDraft?.itemName ?: editingExpense?.itemName ?: ""
-    }
-  val initialPlace =
-    remember(editingExpense?.id) {
-      initialRestoredDraft?.place ?: editingExpense?.place ?: ""
-    }
-  val initialNote =
-    remember(editingExpense?.id) {
-      initialRestoredDraft?.note ?: editingExpense?.note ?: ""
-    }
-  val initialDateMode =
-    remember(editingExpense?.id) {
+    )
+  var itemNameText by mutableStateOf(initialRestoredDraft?.itemName ?: editingExpense?.itemName ?: "")
+  var placeText by mutableStateOf(initialRestoredDraft?.place ?: editingExpense?.place ?: "")
+  var noteText by mutableStateOf(initialRestoredDraft?.note ?: editingExpense?.note ?: "")
+  var dateSelectionMode by
+    mutableStateOf(
       when {
         initialRestoredDraft != null -> initialRestoredDraft.dateMode
         editingExpense != null ->
@@ -242,47 +211,23 @@ fun ExpenseEntrySheet(
           }
         else -> DraftDateMode.TODAY
       }
-    }
-  val initialDateIso =
-    remember(editingExpense?.id) {
+    )
+  var dateIso by
+    mutableStateOf(
       when {
         initialRestoredDraft != null -> initialRestoredDraft.resolvedDateIso(todayIso)
         editingExpense != null -> editingExpense.dateIso
         else -> todayIso
       }
-    }
-  val initialIsNeeded =
-    remember(editingExpense?.id) {
-      initialRestoredDraft?.isNeeded ?: editingExpense?.isNeeded ?: true
-    }
-
-  var amountText by rememberSaveable(editingExpense?.id) { mutableStateOf(initialAmountText) }
-  var selectedCategoryKey by rememberSaveable(editingExpense?.id) { mutableStateOf(initialCategoryKey) }
-  var itemNameText by rememberSaveable(editingExpense?.id) { mutableStateOf(initialItemName) }
-  var placeText by rememberSaveable(editingExpense?.id) { mutableStateOf(initialPlace) }
-  var noteText by rememberSaveable(editingExpense?.id) { mutableStateOf(initialNote) }
-  var dateSelectionMode by rememberSaveable(editingExpense?.id) { mutableStateOf(initialDateMode) }
-  var dateIso by rememberSaveable(editingExpense?.id) { mutableStateOf(initialDateIso) }
-  var isNeeded by rememberSaveable(editingExpense?.id) { mutableStateOf(initialIsNeeded) }
-
-  var didSaveSuccess by remember(editingExpense?.id) { mutableStateOf(false) }
-  var hasClearedWithoutEdits by remember(editingExpense?.id) { mutableStateOf(false) }
-
-  var showAmountError by remember(editingExpense?.id) { mutableStateOf(false) }
-  var showCategoryError by remember(editingExpense?.id) { mutableStateOf(false) }
-  var showItemNameError by remember(editingExpense?.id) { mutableStateOf(false) }
-  var showDatePicker by remember { mutableStateOf(false) }
-  var showClearConfirmDialog by remember { mutableStateOf(false) }
-  var showDraftRestoredBanner by
-    remember(editingExpense?.id) { mutableStateOf(initialRestoredDraft != null) }
-
-  LaunchedEffect(editingExpense?.id) {
-    if (initialRestoredDraft != null) {
-      showDraftRestoredBanner = true
-      delay(2000L)
-      showDraftRestoredBanner = false
-    }
-  }
+    )
+  var isNeeded by mutableStateOf(initialRestoredDraft?.isNeeded ?: editingExpense?.isNeeded ?: true)
+  var repeatMonthly by mutableStateOf(false)
+  var didSaveSuccess by mutableStateOf(false)
+  var hasClearedWithoutEdits by mutableStateOf(false)
+  var showAmountError by mutableStateOf(false)
+  var showCategoryError by mutableStateOf(false)
+  var showItemNameError by mutableStateOf(false)
+  var showDraftRestoredBanner by mutableStateOf(initialRestoredDraft != null)
 
   fun buildDraftSnapshot(): ExpenseDraft =
     ExpenseDraft(
@@ -301,11 +246,7 @@ fun ExpenseEntrySheet(
     if (didSaveSuccess) return
     val draft = explicitDraft ?: buildDraftSnapshot()
     if (editingExpense == null) {
-      if (draft.hasAnyUserData()) {
-        onDraftChange(draft)
-      } else {
-        onClearDraft()
-      }
+      if (draft.hasAnyUserData()) onDraftChange(draft) else onClearDraft()
     } else {
       if (hasClearedWithoutEdits && !draft.hasAnyUserData()) {
         onClearDraft()
@@ -333,8 +274,253 @@ fun ExpenseEntrySheet(
     showDraftRestoredBanner = false
     onClearDraft()
   }
+}
 
-  val latestPersistDraft by rememberUpdatedState { persistDraftNow() }
+@Stable
+private class IncomeFormHolder(
+  val editingIncome: IncomeEntity?,
+  val todayIso: String,
+  initialRestoredDraft: IncomeDraft?,
+  yesterdayIso: String,
+  private val onDraftChange: (IncomeDraft) -> Unit,
+  private val onClearDraft: () -> Unit,
+) {
+  var amountText by
+    mutableStateOf(
+      when {
+        initialRestoredDraft != null -> initialRestoredDraft.amountText
+        editingIncome != null ->
+          if (editingIncome.amount % 1.0 == 0.0) editingIncome.amount.toLong().toString()
+          else editingIncome.amount.toString()
+        else -> ""
+      }
+    )
+  var selectedCategoryKey by
+    mutableStateOf(
+      when {
+        initialRestoredDraft != null -> initialRestoredDraft.categoryKey
+        editingIncome != null -> editingIncome.category
+        else -> null
+      }
+    )
+  var sourceText by mutableStateOf(initialRestoredDraft?.sourceName ?: editingIncome?.sourceName ?: "")
+  var noteText by mutableStateOf(initialRestoredDraft?.note ?: editingIncome?.note ?: "")
+  var dateSelectionMode by
+    mutableStateOf(
+      when {
+        initialRestoredDraft != null -> initialRestoredDraft.dateMode
+        editingIncome != null ->
+          when (editingIncome.dateIso) {
+            todayIso -> DraftDateMode.TODAY
+            yesterdayIso -> DraftDateMode.YESTERDAY
+            else -> DraftDateMode.CUSTOM
+          }
+        else -> DraftDateMode.TODAY
+      }
+    )
+  var dateIso by
+    mutableStateOf(
+      when {
+        initialRestoredDraft != null -> initialRestoredDraft.resolvedDateIso(todayIso)
+        editingIncome != null -> editingIncome.dateIso
+        else -> todayIso
+      }
+    )
+  var didSaveSuccess by mutableStateOf(false)
+  var hasClearedWithoutEdits by mutableStateOf(false)
+  var showAmountError by mutableStateOf(false)
+  var showCategoryError by mutableStateOf(false)
+  var showSourceError by mutableStateOf(false)
+  var showDraftRestoredBanner by mutableStateOf(initialRestoredDraft != null)
+
+  fun buildDraftSnapshot(): IncomeDraft =
+    IncomeDraft(
+      amountText = amountText,
+      categoryKey = selectedCategoryKey,
+      sourceName = sourceText,
+      note = noteText,
+      dateMode = dateSelectionMode,
+      dateIso = dateIso,
+      updatedAt = System.currentTimeMillis(),
+    )
+
+  fun persistDraftNow(explicitDraft: IncomeDraft? = null) {
+    if (didSaveSuccess) return
+    val draft = explicitDraft ?: buildDraftSnapshot()
+    if (editingIncome == null) {
+      if (draft.hasAnyUserData()) onDraftChange(draft) else onClearDraft()
+    } else {
+      if (hasClearedWithoutEdits && !draft.hasAnyUserData()) {
+        onClearDraft()
+      } else if (!hasClearedWithoutEdits && draft.matchesIncome(editingIncome)) {
+        onClearDraft()
+      } else {
+        onDraftChange(draft)
+      }
+    }
+  }
+
+  fun clearFormAndDraft() {
+    hasClearedWithoutEdits = true
+    amountText = ""
+    selectedCategoryKey = null
+    sourceText = ""
+    noteText = ""
+    dateSelectionMode = DraftDateMode.TODAY
+    dateIso = todayIso
+    showAmountError = false
+    showCategoryError = false
+    showSourceError = false
+    showDraftRestoredBanner = false
+    onClearDraft()
+  }
+}
+
+@Stable
+private class SheetDialogHolder(initialIsIncome: Boolean) {
+  var isIncomeMode by mutableStateOf(initialIsIncome)
+  var showDatePicker by mutableStateOf(false)
+  var showClearConfirmDialog by mutableStateOf(false)
+  var showInlineCategoryDialog by mutableStateOf(false)
+}
+
+@OptIn(
+  ExperimentalMaterial3Api::class,
+  ExperimentalLayoutApi::class,
+  ExperimentalFoundationApi::class,
+)
+@Composable
+fun ExpenseEntrySheet(
+  editingExpense: ExpenseEntity?,
+  restoredDraft: ExpenseDraft? = null,
+  categories: List<CategoryItem> = CategoryCatalog.resolveAll(emptyList()),
+  fullCategories: List<CategoryItem> = categories,
+  recentExpenseSuggestions: List<ExpenseSuggestion>,
+  onCreateCategory: (
+    suspend (
+      nameBn: String,
+      nameEn: String,
+      iconKey: String,
+      colorHex: Long,
+      placeLabel: String,
+      namePlaceholder: String,
+    ) -> CategoryItem
+  )? = null,
+  onDraftChange: (ExpenseDraft) -> Unit = {},
+  onClearDraft: () -> Unit = {},
+  onDismiss: () -> Unit,
+  onSave: (
+    editingId: Long?,
+    amount: Double,
+    itemName: String,
+    categoryKey: String,
+    place: String,
+    note: String,
+    dateIso: String,
+    isNeeded: Boolean,
+  ) -> Unit,
+  editingIncome: IncomeEntity? = null,
+  restoredIncomeDraft: IncomeDraft? = null,
+  incomeCategories: List<CategoryItem> =
+    CategoryCatalog.defaultIncomeEntities().map(CategoryCatalog::fromEntity),
+  fullIncomeCategories: List<CategoryItem> = incomeCategories,
+  onCreateIncomeCategory: (
+    suspend (
+      nameBn: String,
+      nameEn: String,
+      iconKey: String,
+      colorHex: Long,
+      placeLabel: String,
+      namePlaceholder: String,
+    ) -> CategoryItem
+  )? = null,
+  onIncomeDraftChange: (IncomeDraft) -> Unit = {},
+  onClearIncomeDraft: () -> Unit = {},
+  onSaveIncome: (
+    editingId: Long?,
+    amount: Double,
+    sourceName: String,
+    categoryKey: String,
+    note: String,
+    dateIso: String,
+  ) -> Unit = { _, _, _, _, _, _ -> },
+  onSaveExpenseWithRepeat: ((
+    editingId: Long?,
+    amount: Double,
+    itemName: String,
+    categoryKey: String,
+    place: String,
+    note: String,
+    dateIso: String,
+    isNeeded: Boolean,
+    repeatMonthly: Boolean,
+  ) -> Unit)? = null,
+) {
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val strings = LocalAppStrings.current
+  val focusManager = LocalFocusManager.current
+  val keyboardController = LocalSoftwareKeyboardController.current
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val outerCoroutineScope = rememberCoroutineScope()
+
+  val todayIso = remember { BengaliFormatters.currentDateIso() }
+  val yesterdayIso = remember { BengaliFormatters.yesterdayDateIso() }
+  val canSwitchType = editingExpense == null && editingIncome == null
+
+  val uiStateHolder =
+    remember(editingExpense?.id, editingIncome?.id) {
+      SheetDialogHolder(
+        initialIsIncome =
+          editingIncome != null ||
+            (editingExpense == null && restoredDraft == null && restoredIncomeDraft != null)
+      )
+    }
+
+  val initialRestoredDraft = remember(editingExpense?.id) { restoredDraft }
+  val initialRestoredIncomeDraft = remember(editingIncome?.id) { restoredIncomeDraft }
+
+  val expenseForm =
+    remember(editingExpense?.id) {
+      ExpenseFormHolder(
+        editingExpense = editingExpense,
+        todayIso = todayIso,
+        initialRestoredDraft = initialRestoredDraft,
+        yesterdayIso = yesterdayIso,
+        onDraftChange = onDraftChange,
+        onClearDraft = onClearDraft,
+      )
+    }
+
+  val incomeForm =
+    remember(editingIncome?.id) {
+      IncomeFormHolder(
+        editingIncome = editingIncome,
+        todayIso = todayIso,
+        initialRestoredDraft = initialRestoredIncomeDraft,
+        yesterdayIso = yesterdayIso,
+        onDraftChange = onIncomeDraftChange,
+        onClearDraft = onClearIncomeDraft,
+      )
+    }
+
+  LaunchedEffect(editingExpense?.id) {
+    if (initialRestoredDraft != null) {
+      expenseForm.showDraftRestoredBanner = true
+      delay(2000L)
+      expenseForm.showDraftRestoredBanner = false
+    }
+  }
+  LaunchedEffect(editingIncome?.id) {
+    if (initialRestoredIncomeDraft != null) {
+      incomeForm.showDraftRestoredBanner = true
+      delay(2000L)
+      incomeForm.showDraftRestoredBanner = false
+    }
+  }
+
+  val latestPersistDraft by rememberUpdatedState {
+    if (uiStateHolder.isIncomeMode) incomeForm.persistDraftNow() else expenseForm.persistDraftNow()
+  }
 
   DisposableEffect(lifecycleOwner) {
     val observer = LifecycleEventObserver { _, event ->
@@ -349,48 +535,10 @@ fun ExpenseEntrySheet(
     }
   }
 
-  val selectedCategoryItem: CategoryItem? =
-    remember(selectedCategoryKey, categories) {
-      selectedCategoryKey?.let { key ->
-        categories.firstOrNull { it.key == key } ?: CategoryCatalog.resolve(key)
-      }
-    }
-
-  val filteredCategorySuggestions =
-    remember(selectedCategoryKey, itemNameText, recentExpenseSuggestions) {
-      val catKey = selectedCategoryKey ?: return@remember emptyList()
-      val query = itemNameText.trim()
-      val sameCategory = recentExpenseSuggestions.filter { it.categoryKey == catKey }
-      if (query.isEmpty()) {
-        emptyList()
-      } else {
-        sameCategory
-          .filter { suggestion ->
-            suggestion.name.contains(query, ignoreCase = true) &&
-              !suggestion.name.equals(query, ignoreCase = true)
-          }
-          .take(6)
-      }
-    }
-
-  val categoryPlaceSuggestions =
-    remember(selectedCategoryKey, recentExpenseSuggestions) {
-      val catKey = selectedCategoryKey
-      if (catKey != null) {
-        recentExpenseSuggestions
-          .filter { it.categoryKey == catKey && it.place.isNotBlank() }
-          .map { it.place }
-          .distinct()
-          .take(5)
-      } else {
-        emptyList()
-      }
-    }
-
   val closeWithAutoSave: () -> Unit = {
     focusManager.clearFocus()
     keyboardController?.hide()
-    persistDraftNow()
+    if (uiStateHolder.isIncomeMode) incomeForm.persistDraftNow() else expenseForm.persistDraftNow()
     onDismiss()
   }
 
@@ -406,27 +554,14 @@ fun ExpenseEntrySheet(
       keyboardController?.hide()
     }
 
-    // Layered Android Back behavior: 1) hide IME -> 2) 400ms debounce guard -> 3) auto-save & close
     BackHandler {
       val now = System.currentTimeMillis()
       when {
-        keyboardTracker.isVisible -> {
-          dismissKeyboard()
-        }
-        now - keyboardTracker.lastClosedAtMs < 400L -> {
-          // Back press triggered right as keyboard closed; keep the sheet open.
-        }
-        else -> {
-          closeWithAutoSave()
-        }
+        keyboardTracker.isVisible -> dismissKeyboard()
+        now - keyboardTracker.lastClosedAtMs < 400L -> Unit
+        else -> closeWithAutoSave()
       }
     }
-
-    val coroutineScope = rememberCoroutineScope()
-    val amountBringIntoView = remember { BringIntoViewRequester() }
-    val itemNameBringIntoView = remember { BringIntoViewRequester() }
-    val placeBringIntoView = remember { BringIntoViewRequester() }
-    val noteBringIntoView = remember { BringIntoViewRequester() }
 
     Column(
       modifier =
@@ -435,7 +570,6 @@ fun ExpenseEntrySheet(
           .navigationBarsPadding()
           .pointerInput(Unit) { detectTapGestures(onTap = { dismissKeyboard() }) },
     ) {
-      // Fixed header so title + close button never push off-screen when keyboard opens
       Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -446,7 +580,13 @@ fun ExpenseEntrySheet(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Text(
-            text = if (editingExpense == null) strings.newExpenseTitle else strings.editExpenseTitle,
+            text =
+              when {
+                uiStateHolder.isIncomeMode && editingIncome != null -> strings.editIncomeTitle
+                uiStateHolder.isIncomeMode -> strings.newIncomeTitle
+                editingExpense != null -> strings.editExpenseTitle
+                else -> strings.newExpenseTitle
+              },
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
@@ -464,8 +604,50 @@ fun ExpenseEntrySheet(
           }
         }
 
+        if (canSwitchType) {
+          Surface(
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth().height(44.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(4.dp),
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              listOf(false to strings.switchExpenseTab, true to strings.switchIncomeTab)
+                .forEach { (incomeTab, label) ->
+                  val selected = uiStateHolder.isIncomeMode == incomeTab
+                  Surface(
+                    onClick = { uiStateHolder.isIncomeMode = incomeTab },
+                    shape = RoundedCornerShape(50),
+                    color =
+                      if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    modifier =
+                      Modifier.weight(1f)
+                        .height(36.dp)
+                        .testTag(if (incomeTab) "entry_mode_income" else "entry_mode_expense"),
+                  ) {
+                    Box(contentAlignment = Alignment.Center) {
+                      Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color =
+                          if (selected) MaterialTheme.colorScheme.onPrimary
+                          else MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
+                  }
+                }
+            }
+          }
+        }
+
+        val activeDraftBannerVisible =
+          if (uiStateHolder.isIncomeMode) incomeForm.showDraftRestoredBanner
+          else expenseForm.showDraftRestoredBanner
         AnimatedVisibility(
-          visible = showDraftRestoredBanner,
+          visible = activeDraftBannerVisible,
           enter = fadeIn(),
           exit = fadeOut(),
         ) {
@@ -504,405 +686,35 @@ fun ExpenseEntrySheet(
             .padding(bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
-        // 1. Amount + Quick Chips
-        OutlinedTextField(
-          value = amountText,
-          onValueChange = {
-            val clean = BengaliFormatters.sanitizeNumericInput(it)
-            amountText = clean
-            hasClearedWithoutEdits = false
-            showAmountError = false
-            persistDraftNow(buildDraftSnapshot().copy(amountText = clean))
-          },
-          label = { Text(strings.amountLabel) },
-          prefix = {
-            Text(
-              text = "৳ ",
-              style = MaterialTheme.typography.titleLarge,
-              fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.primary,
-            )
-          },
-          placeholder = { Text(strings.amountPlaceholder) },
-          isError = showAmountError,
-          supportingText =
-            if (showAmountError) {
-              { Text(strings.amountError) }
-            } else null,
-          keyboardOptions =
-            KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
-          keyboardActions =
-            KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
-          singleLine = true,
-          textStyle =
-            MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-          modifier =
-            Modifier.fillMaxWidth()
-              .bringIntoViewRequester(amountBringIntoView)
-              .onFocusChanged { state ->
-                if (state.isFocused) {
-                  coroutineScope.launch {
-                    delay(200L)
-                    amountBringIntoView.bringIntoView()
-                  }
-                }
-              }
-              .testTag("expense_amount_input"),
-        )
-
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          listOf(50, 100, 200, 500, 1000).forEach { preset ->
-            FilterChip(
-              selected = amountText == preset.toString(),
-              onClick = {
-                val presetStr = preset.toString()
-                amountText = presetStr
-                hasClearedWithoutEdits = false
-                showAmountError = false
-                persistDraftNow(buildDraftSnapshot().copy(amountText = presetStr))
-              },
-              label = {
-                Text(
-                  text = "৳ ${BengaliFormatters.formatInt(preset, lang)}",
-                  style = MaterialTheme.typography.labelLarge,
-                )
-              },
-            )
-          }
-        }
-
-        // 2. Category Chips (none preselected on Add)
-        Surface(
-          shape = RoundedCornerShape(14.dp),
-          color =
-            if (showCategoryError) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.2f)
-            else androidx.compose.ui.graphics.Color.Transparent,
-          border =
-            if (showCategoryError) BorderStroke(1.5.dp, MaterialTheme.colorScheme.error)
-            else null,
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(
-            modifier =
-              if (showCategoryError) Modifier.padding(10.dp) else Modifier,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            Text(
-              text = "${strings.categoryLabel} *",
-              style = MaterialTheme.typography.titleSmall,
-              color =
-                if (showCategoryError) MaterialTheme.colorScheme.error
-                else MaterialTheme.colorScheme.onSurface,
-            )
-            FlowRow(
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              categories.forEach { cat ->
-                val isSelected = selectedCategoryKey == cat.key
-                FilterChip(
-                  selected = isSelected,
-                  onClick = {
-                    selectedCategoryKey = cat.key
-                    hasClearedWithoutEdits = false
-                    showCategoryError = false
-                    persistDraftNow(buildDraftSnapshot().copy(categoryKey = cat.key))
-                  },
-                  leadingIcon = {
-                    Icon(
-                      imageVector = cat.icon,
-                      contentDescription = null,
-                      tint =
-                        if (isSelected) cat.accentColor
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                      modifier = Modifier.size(18.dp),
-                    )
-                  },
-                  label = {
-                    Text(
-                      text = cat.label(lang),
-                      style = MaterialTheme.typography.labelLarge,
-                    )
-                  },
-                  colors =
-                    FilterChipDefaults.filterChipColors(
-                      selectedContainerColor = cat.accentColor.copy(alpha = 0.18f),
-                      selectedLabelColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                  modifier = Modifier.testTag("category_chip_${cat.key}"),
-                )
-              }
-            }
-            if (showCategoryError) {
-              Text(
-                text = strings.categoryError,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.testTag("category_error_text"),
-              )
-            }
-          }
-        }
-
-        // 3. Expense Name (disabled until category selected)
-        val activeCategory = selectedCategoryItem
-        OutlinedTextField(
-          value = itemNameText,
-          onValueChange = {
-            itemNameText = it
-            hasClearedWithoutEdits = false
-            showItemNameError = false
-            persistDraftNow(buildDraftSnapshot().copy(itemName = it))
-          },
-          enabled = activeCategory != null,
-          label = { Text("${strings.expenseItemNameLabel} *") },
-          placeholder = {
-            Text(
-              text = activeCategory?.namePlaceholder(lang) ?: strings.selectCategoryFirstHint
-            )
-          },
-          isError = showItemNameError,
-          supportingText =
-            when {
-              showItemNameError -> {
-                { Text(strings.expenseItemNameError) }
-              }
-              activeCategory == null -> {
-                { Text(strings.selectCategoryFirstHint) }
-              }
-              else -> null
-            },
-          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-          keyboardActions =
-            KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
-          singleLine = true,
-          modifier =
-            Modifier.fillMaxWidth()
-              .bringIntoViewRequester(itemNameBringIntoView)
-              .onFocusChanged { state ->
-                if (state.isFocused) {
-                  coroutineScope.launch {
-                    delay(200L)
-                    itemNameBringIntoView.bringIntoView()
-                  }
-                }
-              }
-              .testTag("expense_item_name_input"),
-        )
-
-        if (filteredCategorySuggestions.isNotEmpty()) {
-          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-              text = strings.suggestionsLabel,
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            FlowRow(
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              filteredCategorySuggestions.forEach { suggestion ->
-                FilterChip(
-                  selected = itemNameText.equals(suggestion.name, ignoreCase = true),
-                  onClick = {
-                    itemNameText = suggestion.name
-                    placeText = suggestion.place
-                    isNeeded = suggestion.isNeeded
-                    hasClearedWithoutEdits = false
-                    showItemNameError = false
-                    persistDraftNow(
-                      buildDraftSnapshot().copy(
-                        itemName = suggestion.name,
-                        place = suggestion.place,
-                        isNeeded = suggestion.isNeeded,
-                      )
-                    )
-                  },
-                  label = {
-                    val chipText =
-                      if (suggestion.place.isNotBlank()) "${suggestion.name} (${suggestion.place})"
-                      else suggestion.name
-                    Text(text = chipText, style = MaterialTheme.typography.labelMedium)
-                  },
-                  modifier = Modifier.testTag("expense_suggestion_chip_${suggestion.name}"),
-                )
-              }
-            }
-          }
-        }
-
-        // 4. Second field (dynamic label based on category: place / route / company)
-        OutlinedTextField(
-          value = placeText,
-          onValueChange = {
-            placeText = it
-            hasClearedWithoutEdits = false
-            persistDraftNow(buildDraftSnapshot().copy(place = it))
-          },
-          label = { Text(activeCategory?.placeLabel(lang) ?: strings.placeLabel) },
-          placeholder = {
-            Text(activeCategory?.placePlaceholder(lang) ?: strings.placePlaceholder)
-          },
-          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-          keyboardActions =
-            KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
-          singleLine = true,
-          modifier =
-            Modifier.fillMaxWidth()
-              .bringIntoViewRequester(placeBringIntoView)
-              .onFocusChanged { state ->
-                if (state.isFocused) {
-                  coroutineScope.launch {
-                    delay(200L)
-                    placeBringIntoView.bringIntoView()
-                  }
-                }
-              }
-              .testTag("expense_place_input"),
-        )
-
-        if (categoryPlaceSuggestions.isNotEmpty()) {
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            categoryPlaceSuggestions.forEach { recent ->
-              FilterChip(
-                selected = placeText == recent,
-                onClick = {
-                  placeText = recent
-                  hasClearedWithoutEdits = false
-                  persistDraftNow(buildDraftSnapshot().copy(place = recent))
-                },
-                label = { Text(text = recent, style = MaterialTheme.typography.labelMedium) },
-              )
-            }
-          }
-        }
-
-        // 5. Expense Type (Needed / Not Needed)
-        Text(
-          text = strings.expenseTypeLabel,
-          style = MaterialTheme.typography.titleSmall,
-          color = MaterialTheme.colorScheme.onSurface,
-        )
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          NecessityBigButton(
-            label = strings.neededLabel,
-            selected = isNeeded,
-            icon = Icons.Rounded.CheckCircle,
-            activeContainer = semantic.neededContainer,
-            activeContent = semantic.neededContent,
-            onClick = {
-              isNeeded = true
-              hasClearedWithoutEdits = false
-              persistDraftNow(buildDraftSnapshot().copy(isNeeded = true))
-            },
-            modifier = Modifier.weight(1f).testTag("toggle_needed"),
+        if (uiStateHolder.isIncomeMode) {
+          IncomeEntryFormFields(
+            form = incomeForm,
+            incomeCategories = incomeCategories,
+            fullIncomeCategories = fullIncomeCategories,
+            todayIso = todayIso,
+            yesterdayIso = yesterdayIso,
+            canAddCategory = onCreateIncomeCategory != null,
+            dismissKeyboard = dismissKeyboard,
+            onOpenInlineCategory = { uiStateHolder.showInlineCategoryDialog = true },
+            onOpenDatePicker = { uiStateHolder.showDatePicker = true },
           )
-          NecessityBigButton(
-            label = strings.unneededLabel,
-            selected = !isNeeded,
-            icon = Icons.Rounded.HighlightOff,
-            activeContainer = semantic.unneededContainer,
-            activeContent = semantic.unneededContent,
-            onClick = {
-              isNeeded = false
-              hasClearedWithoutEdits = false
-              persistDraftNow(buildDraftSnapshot().copy(isNeeded = false))
-            },
-            modifier = Modifier.weight(1f).testTag("toggle_unneeded"),
+        } else {
+          ExpenseEntryFormFields(
+            form = expenseForm,
+            categories = categories,
+            fullCategories = fullCategories,
+            recentExpenseSuggestions = recentExpenseSuggestions,
+            todayIso = todayIso,
+            yesterdayIso = yesterdayIso,
+            showRepeatSwitch = editingExpense == null,
+            canAddCategory = onCreateCategory != null,
+            dismissKeyboard = dismissKeyboard,
+            onOpenInlineCategory = { uiStateHolder.showInlineCategoryDialog = true },
+            onOpenDatePicker = { uiStateHolder.showDatePicker = true },
           )
-        }
-
-        // 6. Note (Optional)
-        OutlinedTextField(
-          value = noteText,
-          onValueChange = {
-            noteText = it
-            hasClearedWithoutEdits = false
-            persistDraftNow(buildDraftSnapshot().copy(note = it))
-          },
-          label = { Text(strings.noteLabel) },
-          placeholder = { Text(strings.notePlaceholder) },
-          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-          keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
-          maxLines = 2,
-          modifier =
-            Modifier.fillMaxWidth()
-              .bringIntoViewRequester(noteBringIntoView)
-              .onFocusChanged { state ->
-                if (state.isFocused) {
-                  coroutineScope.launch {
-                    delay(200L)
-                    noteBringIntoView.bringIntoView()
-                  }
-                }
-              }
-              .testTag("expense_note_input"),
-        )
-
-        // 7. Date (Today / Yesterday / Pick Date)
-        Text(
-          text = "${strings.datePrefix} ${BengaliFormatters.formatBengaliDate(dateIso, lang)}",
-          style = MaterialTheme.typography.titleSmall,
-          color = MaterialTheme.colorScheme.onSurface,
-        )
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          FilterChip(
-            selected = dateSelectionMode == DraftDateMode.TODAY || dateIso == todayIso,
-            onClick = {
-              dateSelectionMode = DraftDateMode.TODAY
-              dateIso = todayIso
-              hasClearedWithoutEdits = false
-              persistDraftNow(
-                buildDraftSnapshot().copy(dateMode = DraftDateMode.TODAY, dateIso = todayIso)
-              )
-            },
-            label = { Text(strings.todayChip) },
-            modifier = Modifier.testTag("date_chip_today"),
-          )
-          FilterChip(
-            selected = dateSelectionMode == DraftDateMode.YESTERDAY && dateIso == yesterdayIso,
-            onClick = {
-              dateSelectionMode = DraftDateMode.YESTERDAY
-              dateIso = yesterdayIso
-              hasClearedWithoutEdits = false
-              persistDraftNow(
-                buildDraftSnapshot().copy(dateMode = DraftDateMode.YESTERDAY, dateIso = yesterdayIso)
-              )
-            },
-            label = { Text(strings.yesterdayChip) },
-            modifier = Modifier.testTag("date_chip_yesterday"),
-          )
-          OutlinedButton(
-            onClick = {
-              dismissKeyboard()
-              showDatePicker = true
-            },
-            modifier = Modifier.weight(1f).testTag("pick_date_button"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.CalendarToday,
-              contentDescription = null,
-              modifier = Modifier.size(16.dp),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(strings.pickDateButton, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-          }
         }
       }
 
-      // Fixed bottom footer: "সম্পন্ন" button above keyboard (when open) + always-visible Save & Clear buttons
       Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         tonalElevation = 4.dp,
@@ -944,38 +756,84 @@ fun ExpenseEntrySheet(
             Button(
               onClick = {
                 dismissKeyboard()
-                val parsed = BengaliFormatters.parseAmountInput(amountText)
-                val invalidAmount = parsed == null || parsed <= 0.0
-                val catKey = selectedCategoryKey
-                val invalidCategory = catKey == null
-                val invalidItem = itemNameText.isBlank()
-                if (invalidAmount) showAmountError = true
-                if (invalidCategory) showCategoryError = true
-                if (invalidItem) showItemNameError = true
-                if (!invalidAmount && !invalidCategory && !invalidItem && parsed != null && catKey != null) {
-                  val finalItemName = itemNameText
-                  val finalPlace = placeText
-                  val finalNote = noteText
-                  val finalDateIso = dateIso
-                  val finalIsNeeded = isNeeded
-                  didSaveSuccess = true
-                  clearFormAndDraft()
-                  onSave(
-                    editingExpense?.id,
-                    parsed,
-                    finalItemName,
-                    catKey,
-                    finalPlace,
-                    finalNote,
-                    finalDateIso,
-                    finalIsNeeded,
-                  )
+                if (uiStateHolder.isIncomeMode) {
+                  val parsed = BengaliFormatters.parseAmountInput(incomeForm.amountText)
+                  val invalidAmount = parsed == null || parsed <= 0.0
+                  val catKey = incomeForm.selectedCategoryKey
+                  val invalidCategory = catKey == null
+                  val invalidSource = incomeForm.sourceText.isBlank()
+                  if (invalidAmount) incomeForm.showAmountError = true
+                  if (invalidCategory) incomeForm.showCategoryError = true
+                  if (invalidSource) incomeForm.showSourceError = true
+                  if (!invalidAmount && !invalidCategory && !invalidSource && parsed != null && catKey != null) {
+                    val finalSource = incomeForm.sourceText
+                    val finalNote = incomeForm.noteText
+                    val finalDateIso = incomeForm.dateIso
+                    incomeForm.didSaveSuccess = true
+                    incomeForm.clearFormAndDraft()
+                    onSaveIncome(
+                      editingIncome?.id,
+                      parsed,
+                      finalSource,
+                      catKey,
+                      finalNote,
+                      finalDateIso,
+                    )
+                  } else {
+                    incomeForm.persistDraftNow()
+                  }
                 } else {
-                  persistDraftNow()
+                  val parsed = BengaliFormatters.parseAmountInput(expenseForm.amountText)
+                  val invalidAmount = parsed == null || parsed <= 0.0
+                  val catKey = expenseForm.selectedCategoryKey
+                  val invalidCategory = catKey == null
+                  val invalidItem = expenseForm.itemNameText.isBlank()
+                  if (invalidAmount) expenseForm.showAmountError = true
+                  if (invalidCategory) expenseForm.showCategoryError = true
+                  if (invalidItem) expenseForm.showItemNameError = true
+                  if (!invalidAmount && !invalidCategory && !invalidItem && parsed != null && catKey != null) {
+                    val finalItemName = expenseForm.itemNameText
+                    val finalPlace = expenseForm.placeText
+                    val finalNote = expenseForm.noteText
+                    val finalDateIso = expenseForm.dateIso
+                    val finalIsNeeded = expenseForm.isNeeded
+                    val finalRepeatMonthly = expenseForm.repeatMonthly && editingExpense == null
+                    expenseForm.didSaveSuccess = true
+                    expenseForm.clearFormAndDraft()
+                    val repeatSaver = onSaveExpenseWithRepeat
+                    if (repeatSaver != null) {
+                      repeatSaver.invoke(
+                        editingExpense?.id,
+                        parsed,
+                        finalItemName,
+                        catKey,
+                        finalPlace,
+                        finalNote,
+                        finalDateIso,
+                        finalIsNeeded,
+                        finalRepeatMonthly,
+                      )
+                    } else {
+                      onSave(
+                        editingExpense?.id,
+                        parsed,
+                        finalItemName,
+                        catKey,
+                        finalPlace,
+                        finalNote,
+                        finalDateIso,
+                        finalIsNeeded,
+                      )
+                    }
+                  } else {
+                    expenseForm.persistDraftNow()
+                  }
                 }
               },
               modifier =
-                Modifier.weight(1.35f).height(52.dp).testTag("save_expense_button"),
+                Modifier.weight(1.35f)
+                  .height(52.dp)
+                  .testTag(if (uiStateHolder.isIncomeMode) "save_income_button" else "save_expense_button"),
               shape = RoundedCornerShape(16.dp),
             ) {
               Text(
@@ -991,14 +849,20 @@ fun ExpenseEntrySheet(
             OutlinedButton(
               onClick = {
                 dismissKeyboard()
-                val fieldCount = buildDraftSnapshot().populatedFieldCount()
+                val fieldCount =
+                  if (uiStateHolder.isIncomeMode) incomeForm.buildDraftSnapshot().populatedFieldCount()
+                  else expenseForm.buildDraftSnapshot().populatedFieldCount()
                 if (fieldCount > 1) {
-                  showClearConfirmDialog = true
+                  uiStateHolder.showClearConfirmDialog = true
                 } else {
-                  clearFormAndDraft()
+                  if (uiStateHolder.isIncomeMode) incomeForm.clearFormAndDraft()
+                  else expenseForm.clearFormAndDraft()
                 }
               },
-              modifier = Modifier.weight(1f).height(52.dp).testTag("clear_expense_button"),
+              modifier =
+                Modifier.weight(1f)
+                  .height(52.dp)
+                  .testTag(if (uiStateHolder.isIncomeMode) "clear_income_button" else "clear_expense_button"),
               shape = RoundedCornerShape(16.dp),
             ) {
               Text(
@@ -1016,11 +880,12 @@ fun ExpenseEntrySheet(
     }
   }
 
-  if (showDatePicker) {
+  if (uiStateHolder.showDatePicker) {
+    val activeIso = if (uiStateHolder.isIncomeMode) incomeForm.dateIso else expenseForm.dateIso
     val datePickerState =
-      rememberDatePickerState(initialSelectedDateMillis = BengaliFormatters.dateIsoToUtcMillis(dateIso))
+      rememberDatePickerState(initialSelectedDateMillis = BengaliFormatters.dateIsoToUtcMillis(activeIso))
     DatePickerDialog(
-      onDismissRequest = { showDatePicker = false },
+      onDismissRequest = { uiStateHolder.showDatePicker = false },
       confirmButton = {
         TextButton(
           onClick = {
@@ -1032,35 +897,47 @@ fun ExpenseEntrySheet(
                   yesterdayIso -> DraftDateMode.YESTERDAY
                   else -> DraftDateMode.CUSTOM
                 }
-              dateIso = picked
-              dateSelectionMode = mode
-              hasClearedWithoutEdits = false
-              persistDraftNow(buildDraftSnapshot().copy(dateMode = mode, dateIso = picked))
+              if (uiStateHolder.isIncomeMode) {
+                incomeForm.dateIso = picked
+                incomeForm.dateSelectionMode = mode
+                incomeForm.hasClearedWithoutEdits = false
+                incomeForm.persistDraftNow(
+                  incomeForm.buildDraftSnapshot().copy(dateMode = mode, dateIso = picked)
+                )
+              } else {
+                expenseForm.dateIso = picked
+                expenseForm.dateSelectionMode = mode
+                expenseForm.hasClearedWithoutEdits = false
+                expenseForm.persistDraftNow(
+                  expenseForm.buildDraftSnapshot().copy(dateMode = mode, dateIso = picked)
+                )
+              }
             }
-            showDatePicker = false
+            uiStateHolder.showDatePicker = false
           }
         ) {
           Text(strings.okAction)
         }
       },
       dismissButton = {
-        TextButton(onClick = { showDatePicker = false }) { Text(strings.cancelAction) }
+        TextButton(onClick = { uiStateHolder.showDatePicker = false }) { Text(strings.cancelAction) }
       },
     ) {
       DatePicker(state = datePickerState)
     }
   }
 
-  if (showClearConfirmDialog) {
+  if (uiStateHolder.showClearConfirmDialog) {
     AlertDialog(
-      onDismissRequest = { showClearConfirmDialog = false },
+      onDismissRequest = { uiStateHolder.showClearConfirmDialog = false },
       title = { Text(strings.clearDraftConfirmTitle, style = MaterialTheme.typography.titleLarge) },
       text = { Text(strings.clearDraftConfirmMessage, style = MaterialTheme.typography.bodyMedium) },
       confirmButton = {
         Button(
           onClick = {
-            showClearConfirmDialog = false
-            clearFormAndDraft()
+            uiStateHolder.showClearConfirmDialog = false
+            if (uiStateHolder.isIncomeMode) incomeForm.clearFormAndDraft()
+            else expenseForm.clearFormAndDraft()
           },
           colors =
             ButtonDefaults.buttonColors(
@@ -1073,11 +950,855 @@ fun ExpenseEntrySheet(
         }
       },
       dismissButton = {
-        TextButton(onClick = { showClearConfirmDialog = false }) {
+        TextButton(onClick = { uiStateHolder.showClearConfirmDialog = false }) {
           Text(strings.cancelAction)
         }
       },
     )
+  }
+
+  val inlineCreator = if (uiStateHolder.isIncomeMode) onCreateIncomeCategory else onCreateCategory
+  if (uiStateHolder.showInlineCategoryDialog && inlineCreator != null) {
+    CategoryEditorDialog(
+      editingCategory = null,
+      onDismiss = { uiStateHolder.showInlineCategoryDialog = false },
+      onSave = { name, placeLabel, exampleHint, iconKey, colorHex ->
+        outerCoroutineScope.launch {
+          val created =
+            inlineCreator.invoke(name, name, iconKey, colorHex, placeLabel, exampleHint)
+          if (uiStateHolder.isIncomeMode) {
+            incomeForm.selectedCategoryKey = created.key
+            incomeForm.hasClearedWithoutEdits = false
+            incomeForm.showCategoryError = false
+            incomeForm.persistDraftNow(incomeForm.buildDraftSnapshot().copy(categoryKey = created.key))
+          } else {
+            expenseForm.selectedCategoryKey = created.key
+            expenseForm.hasClearedWithoutEdits = false
+            expenseForm.showCategoryError = false
+            expenseForm.persistDraftNow(expenseForm.buildDraftSnapshot().copy(categoryKey = created.key))
+          }
+          uiStateHolder.showInlineCategoryDialog = false
+        }
+      },
+    )
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@Composable
+private fun IncomeEntryFormFields(
+  form: IncomeFormHolder,
+  incomeCategories: List<CategoryItem>,
+  fullIncomeCategories: List<CategoryItem>,
+  todayIso: String,
+  yesterdayIso: String,
+  canAddCategory: Boolean,
+  dismissKeyboard: () -> Unit,
+  onOpenInlineCategory: () -> Unit,
+  onOpenDatePicker: () -> Unit,
+) {
+  val strings = LocalAppStrings.current
+  val lang = LocalAppLanguage.current
+  val focusManager = LocalFocusManager.current
+  val coroutineScope = rememberCoroutineScope()
+  val amountBringIntoView = remember { BringIntoViewRequester() }
+  val sourceBringIntoView = remember { BringIntoViewRequester() }
+  val noteBringIntoView = remember { BringIntoViewRequester() }
+
+  val selectedIncomeCategoryItem: CategoryItem? =
+    remember(form.selectedCategoryKey, incomeCategories, fullIncomeCategories) {
+      form.selectedCategoryKey?.let { key ->
+        incomeCategories.firstOrNull { it.key == key }
+          ?: fullIncomeCategories.firstOrNull { it.key == key }
+          ?: CategoryCatalog.resolveForIncome(0L, key, fullIncomeCategories)
+      }
+    }
+
+  val chipIncomeCategories =
+    remember(incomeCategories, fullIncomeCategories, form.selectedCategoryKey) {
+      val selectedKey = form.selectedCategoryKey
+      if (selectedKey != null && incomeCategories.none { it.key == selectedKey }) {
+        val hiddenSelected = fullIncomeCategories.firstOrNull { it.key == selectedKey }
+        if (hiddenSelected != null) incomeCategories + hiddenSelected else incomeCategories
+      } else {
+        incomeCategories
+      }
+    }
+
+  OutlinedTextField(
+    value = form.amountText,
+    onValueChange = {
+      val clean = BengaliFormatters.sanitizeNumericInput(it)
+      form.amountText = clean
+      form.hasClearedWithoutEdits = false
+      form.showAmountError = false
+      form.persistDraftNow(form.buildDraftSnapshot().copy(amountText = clean))
+    },
+    label = { Text(strings.amountLabel) },
+    prefix = {
+      Text(
+        text = "৳ ",
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary,
+      )
+    },
+    placeholder = { Text(strings.amountPlaceholder) },
+    isError = form.showAmountError,
+    supportingText =
+      if (form.showAmountError) {
+        { Text(strings.amountError) }
+      } else null,
+    keyboardOptions =
+      KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+    keyboardActions =
+      KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+    singleLine = true,
+    textStyle = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+    modifier =
+      Modifier.fillMaxWidth()
+        .bringIntoViewRequester(amountBringIntoView)
+        .onFocusChanged { state ->
+          if (state.isFocused) {
+            coroutineScope.launch {
+              delay(200L)
+              amountBringIntoView.bringIntoView()
+            }
+          }
+        }
+        .testTag("income_amount_input"),
+  )
+
+  FlowRow(
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    listOf(500, 1000, 5000, 10000, 20000).forEach { preset ->
+      FilterChip(
+        selected = form.amountText == preset.toString(),
+        onClick = {
+          val presetStr = preset.toString()
+          form.amountText = presetStr
+          form.hasClearedWithoutEdits = false
+          form.showAmountError = false
+          form.persistDraftNow(form.buildDraftSnapshot().copy(amountText = presetStr))
+        },
+        label = {
+          Text(
+            text = "৳ ${BengaliFormatters.formatInt(preset, lang)}",
+            style = MaterialTheme.typography.labelLarge,
+          )
+        },
+      )
+    }
+  }
+
+  Surface(
+    shape = RoundedCornerShape(14.dp),
+    color =
+      if (form.showCategoryError) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.2f)
+      else Color.Transparent,
+    border =
+      if (form.showCategoryError) BorderStroke(1.5.dp, MaterialTheme.colorScheme.error)
+      else null,
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Column(
+      modifier = if (form.showCategoryError) Modifier.padding(10.dp) else Modifier,
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      Text(
+        text = "${strings.categoryLabel} *",
+        style = MaterialTheme.typography.titleSmall,
+        color =
+          if (form.showCategoryError) MaterialTheme.colorScheme.error
+          else MaterialTheme.colorScheme.onSurface,
+      )
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        chipIncomeCategories.forEach { cat ->
+          val isSelected = form.selectedCategoryKey == cat.key
+          FilterChip(
+            selected = isSelected,
+            onClick = {
+              form.selectedCategoryKey = cat.key
+              form.hasClearedWithoutEdits = false
+              form.showCategoryError = false
+              form.persistDraftNow(form.buildDraftSnapshot().copy(categoryKey = cat.key))
+            },
+            leadingIcon = {
+              Icon(
+                imageVector = cat.icon,
+                contentDescription = null,
+                tint =
+                  if (isSelected) cat.accentColor
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+              )
+            },
+            label = {
+              Text(text = cat.label(lang), style = MaterialTheme.typography.labelLarge)
+            },
+            colors =
+              FilterChipDefaults.filterChipColors(
+                selectedContainerColor = cat.accentColor.copy(alpha = 0.18f),
+                selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+              ),
+            modifier = Modifier.testTag("income_category_chip_${cat.key}"),
+          )
+        }
+        if (canAddCategory) {
+          FilterChip(
+            selected = false,
+            onClick = {
+              dismissKeyboard()
+              onOpenInlineCategory()
+            },
+            label = {
+              Text(
+                text = strings.newCategoryChipLabel,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+              )
+            },
+            modifier = Modifier.testTag("add_income_category_inline_chip"),
+          )
+        }
+      }
+      if (form.showCategoryError) {
+        Text(
+          text = strings.categoryError,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.error,
+        )
+      }
+    }
+  }
+
+  OutlinedTextField(
+    value = form.sourceText,
+    onValueChange = {
+      form.sourceText = it
+      form.hasClearedWithoutEdits = false
+      form.showSourceError = false
+      form.persistDraftNow(form.buildDraftSnapshot().copy(sourceName = it))
+    },
+    label = { Text("${strings.incomeSourceLabel} *") },
+    placeholder = {
+      Text(selectedIncomeCategoryItem?.namePlaceholder(lang) ?: strings.incomeSourcePlaceholder)
+    },
+    isError = form.showSourceError,
+    supportingText =
+      if (form.showSourceError) {
+        { Text(strings.incomeSourceError) }
+      } else null,
+    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+    keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+    singleLine = true,
+    modifier =
+      Modifier.fillMaxWidth()
+        .bringIntoViewRequester(sourceBringIntoView)
+        .onFocusChanged { state ->
+          if (state.isFocused) {
+            coroutineScope.launch {
+              delay(200L)
+              sourceBringIntoView.bringIntoView()
+            }
+          }
+        }
+        .testTag("income_source_input"),
+  )
+
+  OutlinedTextField(
+    value = form.noteText,
+    onValueChange = {
+      form.noteText = it
+      form.hasClearedWithoutEdits = false
+      form.persistDraftNow(form.buildDraftSnapshot().copy(note = it))
+    },
+    label = { Text(strings.noteLabel) },
+    placeholder = { Text(strings.notePlaceholder) },
+    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+    keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
+    maxLines = 2,
+    modifier =
+      Modifier.fillMaxWidth()
+        .bringIntoViewRequester(noteBringIntoView)
+        .onFocusChanged { state ->
+          if (state.isFocused) {
+            coroutineScope.launch {
+              delay(200L)
+              noteBringIntoView.bringIntoView()
+            }
+          }
+        }
+        .testTag("income_note_input"),
+  )
+
+  Text(
+    text = "${strings.datePrefix} ${BengaliFormatters.formatBengaliDate(form.dateIso, lang)}",
+    style = MaterialTheme.typography.titleSmall,
+    color = MaterialTheme.colorScheme.onSurface,
+  )
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    FilterChip(
+      selected = form.dateSelectionMode == DraftDateMode.TODAY || form.dateIso == todayIso,
+      onClick = {
+        form.dateSelectionMode = DraftDateMode.TODAY
+        form.dateIso = todayIso
+        form.hasClearedWithoutEdits = false
+        form.persistDraftNow(
+          form.buildDraftSnapshot().copy(dateMode = DraftDateMode.TODAY, dateIso = todayIso)
+        )
+      },
+      label = { Text(strings.todayChip) },
+      modifier = Modifier.testTag("income_date_chip_today"),
+    )
+    FilterChip(
+      selected = form.dateSelectionMode == DraftDateMode.YESTERDAY && form.dateIso == yesterdayIso,
+      onClick = {
+        form.dateSelectionMode = DraftDateMode.YESTERDAY
+        form.dateIso = yesterdayIso
+        form.hasClearedWithoutEdits = false
+        form.persistDraftNow(
+          form.buildDraftSnapshot().copy(dateMode = DraftDateMode.YESTERDAY, dateIso = yesterdayIso)
+        )
+      },
+      label = { Text(strings.yesterdayChip) },
+      modifier = Modifier.testTag("income_date_chip_yesterday"),
+    )
+    OutlinedButton(
+      onClick = {
+        dismissKeyboard()
+        onOpenDatePicker()
+      },
+      modifier = Modifier.weight(1f).testTag("income_pick_date_button"),
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.CalendarToday,
+        contentDescription = null,
+        modifier = Modifier.size(16.dp),
+      )
+      Spacer(modifier = Modifier.width(6.dp))
+      Text(strings.pickDateButton, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@Composable
+private fun ExpenseEntryFormFields(
+  form: ExpenseFormHolder,
+  categories: List<CategoryItem>,
+  fullCategories: List<CategoryItem>,
+  recentExpenseSuggestions: List<ExpenseSuggestion>,
+  todayIso: String,
+  yesterdayIso: String,
+  showRepeatSwitch: Boolean,
+  canAddCategory: Boolean,
+  dismissKeyboard: () -> Unit,
+  onOpenInlineCategory: () -> Unit,
+  onOpenDatePicker: () -> Unit,
+) {
+  val semantic = LocalSemanticColors.current
+  val strings = LocalAppStrings.current
+  val lang = LocalAppLanguage.current
+  val focusManager = LocalFocusManager.current
+  val coroutineScope = rememberCoroutineScope()
+  val amountBringIntoView = remember { BringIntoViewRequester() }
+  val itemNameBringIntoView = remember { BringIntoViewRequester() }
+  val placeBringIntoView = remember { BringIntoViewRequester() }
+  val noteBringIntoView = remember { BringIntoViewRequester() }
+
+  val selectedCategoryItem: CategoryItem? =
+    remember(form.selectedCategoryKey, categories, fullCategories) {
+      form.selectedCategoryKey?.let { key ->
+        categories.firstOrNull { it.key == key }
+          ?: fullCategories.firstOrNull { it.key == key }
+          ?: CategoryCatalog.resolveForExpense(0L, key, fullCategories)
+      }
+    }
+
+  val chipCategories =
+    remember(categories, fullCategories, form.selectedCategoryKey) {
+      val selectedKey = form.selectedCategoryKey
+      if (selectedKey != null && categories.none { it.key == selectedKey }) {
+        val hiddenSelected = fullCategories.firstOrNull { it.key == selectedKey }
+        if (hiddenSelected != null) categories + hiddenSelected else categories
+      } else {
+        categories
+      }
+    }
+
+  val filteredCategorySuggestions =
+    remember(form.selectedCategoryKey, form.itemNameText, recentExpenseSuggestions) {
+      val catKey = form.selectedCategoryKey ?: return@remember emptyList()
+      val query = form.itemNameText.trim()
+      val sameCategory = recentExpenseSuggestions.filter { it.categoryKey == catKey }
+      if (query.isEmpty()) {
+        emptyList()
+      } else {
+        sameCategory
+          .filter { suggestion ->
+            suggestion.name.contains(query, ignoreCase = true) &&
+              !suggestion.name.equals(query, ignoreCase = true)
+          }
+          .take(6)
+      }
+    }
+
+  val categoryPlaceSuggestions =
+    remember(form.selectedCategoryKey, recentExpenseSuggestions) {
+      val catKey = form.selectedCategoryKey
+      if (catKey != null) {
+        recentExpenseSuggestions
+          .filter { it.categoryKey == catKey && it.place.isNotBlank() }
+          .map { it.place }
+          .distinct()
+          .take(5)
+      } else {
+        emptyList()
+      }
+    }
+
+  OutlinedTextField(
+    value = form.amountText,
+    onValueChange = {
+      val clean = BengaliFormatters.sanitizeNumericInput(it)
+      form.amountText = clean
+      form.hasClearedWithoutEdits = false
+      form.showAmountError = false
+      form.persistDraftNow(form.buildDraftSnapshot().copy(amountText = clean))
+    },
+    label = { Text(strings.amountLabel) },
+    prefix = {
+      Text(
+        text = "৳ ",
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary,
+      )
+    },
+    placeholder = { Text(strings.amountPlaceholder) },
+    isError = form.showAmountError,
+    supportingText =
+      if (form.showAmountError) {
+        { Text(strings.amountError) }
+      } else null,
+    keyboardOptions =
+      KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+    keyboardActions =
+      KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+    singleLine = true,
+    textStyle = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+    modifier =
+      Modifier.fillMaxWidth()
+        .bringIntoViewRequester(amountBringIntoView)
+        .onFocusChanged { state ->
+          if (state.isFocused) {
+            coroutineScope.launch {
+              delay(200L)
+              amountBringIntoView.bringIntoView()
+            }
+          }
+        }
+        .testTag("expense_amount_input"),
+  )
+
+  FlowRow(
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    listOf(50, 100, 200, 500, 1000).forEach { preset ->
+      FilterChip(
+        selected = form.amountText == preset.toString(),
+        onClick = {
+          val presetStr = preset.toString()
+          form.amountText = presetStr
+          form.hasClearedWithoutEdits = false
+          form.showAmountError = false
+          form.persistDraftNow(form.buildDraftSnapshot().copy(amountText = presetStr))
+        },
+        label = {
+          Text(
+            text = "৳ ${BengaliFormatters.formatInt(preset, lang)}",
+            style = MaterialTheme.typography.labelLarge,
+          )
+        },
+      )
+    }
+  }
+
+  Surface(
+    shape = RoundedCornerShape(14.dp),
+    color =
+      if (form.showCategoryError) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.2f)
+      else Color.Transparent,
+    border =
+      if (form.showCategoryError) BorderStroke(1.5.dp, MaterialTheme.colorScheme.error)
+      else null,
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Column(
+      modifier = if (form.showCategoryError) Modifier.padding(10.dp) else Modifier,
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      Text(
+        text = "${strings.categoryLabel} *",
+        style = MaterialTheme.typography.titleSmall,
+        color =
+          if (form.showCategoryError) MaterialTheme.colorScheme.error
+          else MaterialTheme.colorScheme.onSurface,
+      )
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        chipCategories.forEach { cat ->
+          val isSelected = form.selectedCategoryKey == cat.key
+          FilterChip(
+            selected = isSelected,
+            onClick = {
+              form.selectedCategoryKey = cat.key
+              form.hasClearedWithoutEdits = false
+              form.showCategoryError = false
+              form.persistDraftNow(form.buildDraftSnapshot().copy(categoryKey = cat.key))
+            },
+            leadingIcon = {
+              Icon(
+                imageVector = cat.icon,
+                contentDescription = null,
+                tint =
+                  if (isSelected) cat.accentColor
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+              )
+            },
+            label = {
+              Text(text = cat.label(lang), style = MaterialTheme.typography.labelLarge)
+            },
+            colors =
+              FilterChipDefaults.filterChipColors(
+                selectedContainerColor = cat.accentColor.copy(alpha = 0.18f),
+                selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+              ),
+            modifier = Modifier.testTag("category_chip_${cat.key}"),
+          )
+        }
+        if (canAddCategory) {
+          FilterChip(
+            selected = false,
+            onClick = {
+              dismissKeyboard()
+              onOpenInlineCategory()
+            },
+            label = {
+              Text(
+                text = strings.newCategoryChipLabel,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+              )
+            },
+            modifier = Modifier.testTag("add_category_inline_chip"),
+          )
+        }
+      }
+      if (form.showCategoryError) {
+        Text(
+          text = strings.categoryError,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.error,
+          modifier = Modifier.testTag("category_error_text"),
+        )
+      }
+    }
+  }
+
+  val activeCategory = selectedCategoryItem
+  OutlinedTextField(
+    value = form.itemNameText,
+    onValueChange = {
+      form.itemNameText = it
+      form.hasClearedWithoutEdits = false
+      form.showItemNameError = false
+      form.persistDraftNow(form.buildDraftSnapshot().copy(itemName = it))
+    },
+    enabled = activeCategory != null,
+    label = { Text("${strings.expenseItemNameLabel} *") },
+    placeholder = {
+      Text(text = activeCategory?.namePlaceholder(lang) ?: strings.selectCategoryFirstHint)
+    },
+    isError = form.showItemNameError,
+    supportingText =
+      when {
+        form.showItemNameError -> {
+          { Text(strings.expenseItemNameError) }
+        }
+        activeCategory == null -> {
+          { Text(strings.selectCategoryFirstHint) }
+        }
+        else -> null
+      },
+    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+    keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+    singleLine = true,
+    modifier =
+      Modifier.fillMaxWidth()
+        .bringIntoViewRequester(itemNameBringIntoView)
+        .onFocusChanged { state ->
+          if (state.isFocused) {
+            coroutineScope.launch {
+              delay(200L)
+              itemNameBringIntoView.bringIntoView()
+            }
+          }
+        }
+        .testTag("expense_item_name_input"),
+  )
+
+  if (filteredCategorySuggestions.isNotEmpty()) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      Text(
+        text = strings.suggestionsLabel,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        filteredCategorySuggestions.forEach { suggestion ->
+          FilterChip(
+            selected = form.itemNameText.equals(suggestion.name, ignoreCase = true),
+            onClick = {
+              form.itemNameText = suggestion.name
+              form.placeText = suggestion.place
+              form.isNeeded = suggestion.isNeeded
+              form.hasClearedWithoutEdits = false
+              form.showItemNameError = false
+              form.persistDraftNow(
+                form.buildDraftSnapshot().copy(
+                  itemName = suggestion.name,
+                  place = suggestion.place,
+                  isNeeded = suggestion.isNeeded,
+                )
+              )
+            },
+            label = {
+              val chipText =
+                if (suggestion.place.isNotBlank()) "${suggestion.name} (${suggestion.place})"
+                else suggestion.name
+              Text(text = chipText, style = MaterialTheme.typography.labelMedium)
+            },
+            modifier = Modifier.testTag("expense_suggestion_chip_${suggestion.name}"),
+          )
+        }
+      }
+    }
+  }
+
+  OutlinedTextField(
+    value = form.placeText,
+    onValueChange = {
+      form.placeText = it
+      form.hasClearedWithoutEdits = false
+      form.persistDraftNow(form.buildDraftSnapshot().copy(place = it))
+    },
+    label = { Text(activeCategory?.placeLabel(lang) ?: strings.placeLabel) },
+    placeholder = {
+      Text(activeCategory?.placePlaceholder(lang) ?: strings.placePlaceholder)
+    },
+    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+    keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+    singleLine = true,
+    modifier =
+      Modifier.fillMaxWidth()
+        .bringIntoViewRequester(placeBringIntoView)
+        .onFocusChanged { state ->
+          if (state.isFocused) {
+            coroutineScope.launch {
+              delay(200L)
+              placeBringIntoView.bringIntoView()
+            }
+          }
+        }
+        .testTag("expense_place_input"),
+  )
+
+  if (categoryPlaceSuggestions.isNotEmpty()) {
+    FlowRow(
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      categoryPlaceSuggestions.forEach { recent ->
+        FilterChip(
+          selected = form.placeText == recent,
+          onClick = {
+            form.placeText = recent
+            form.hasClearedWithoutEdits = false
+            form.persistDraftNow(form.buildDraftSnapshot().copy(place = recent))
+          },
+          label = { Text(text = recent, style = MaterialTheme.typography.labelMedium) },
+        )
+      }
+    }
+  }
+
+  Text(
+    text = strings.expenseTypeLabel,
+    style = MaterialTheme.typography.titleSmall,
+    color = MaterialTheme.colorScheme.onSurface,
+  )
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    NecessityBigButton(
+      label = strings.neededLabel,
+      selected = form.isNeeded,
+      icon = Icons.Rounded.CheckCircle,
+      activeContainer = semantic.neededContainer,
+      activeContent = semantic.neededContent,
+      onClick = {
+        form.isNeeded = true
+        form.hasClearedWithoutEdits = false
+        form.persistDraftNow(form.buildDraftSnapshot().copy(isNeeded = true))
+      },
+      modifier = Modifier.weight(1f).testTag("toggle_needed"),
+    )
+    NecessityBigButton(
+      label = strings.unneededLabel,
+      selected = !form.isNeeded,
+      icon = Icons.Rounded.HighlightOff,
+      activeContainer = semantic.unneededContainer,
+      activeContent = semantic.unneededContent,
+      onClick = {
+        form.isNeeded = false
+        form.hasClearedWithoutEdits = false
+        form.persistDraftNow(form.buildDraftSnapshot().copy(isNeeded = false))
+      },
+      modifier = Modifier.weight(1f).testTag("toggle_unneeded"),
+    )
+  }
+
+  OutlinedTextField(
+    value = form.noteText,
+    onValueChange = {
+      form.noteText = it
+      form.hasClearedWithoutEdits = false
+      form.persistDraftNow(form.buildDraftSnapshot().copy(note = it))
+    },
+    label = { Text(strings.noteLabel) },
+    placeholder = { Text(strings.notePlaceholder) },
+    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+    keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
+    maxLines = 2,
+    modifier =
+      Modifier.fillMaxWidth()
+        .bringIntoViewRequester(noteBringIntoView)
+        .onFocusChanged { state ->
+          if (state.isFocused) {
+            coroutineScope.launch {
+              delay(200L)
+              noteBringIntoView.bringIntoView()
+            }
+          }
+        }
+        .testTag("expense_note_input"),
+  )
+
+  Text(
+    text = "${strings.datePrefix} ${BengaliFormatters.formatBengaliDate(form.dateIso, lang)}",
+    style = MaterialTheme.typography.titleSmall,
+    color = MaterialTheme.colorScheme.onSurface,
+  )
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    FilterChip(
+      selected = form.dateSelectionMode == DraftDateMode.TODAY || form.dateIso == todayIso,
+      onClick = {
+        form.dateSelectionMode = DraftDateMode.TODAY
+        form.dateIso = todayIso
+        form.hasClearedWithoutEdits = false
+        form.persistDraftNow(
+          form.buildDraftSnapshot().copy(dateMode = DraftDateMode.TODAY, dateIso = todayIso)
+        )
+      },
+      label = { Text(strings.todayChip) },
+      modifier = Modifier.testTag("date_chip_today"),
+    )
+    FilterChip(
+      selected = form.dateSelectionMode == DraftDateMode.YESTERDAY && form.dateIso == yesterdayIso,
+      onClick = {
+        form.dateSelectionMode = DraftDateMode.YESTERDAY
+        form.dateIso = yesterdayIso
+        form.hasClearedWithoutEdits = false
+        form.persistDraftNow(
+          form.buildDraftSnapshot().copy(dateMode = DraftDateMode.YESTERDAY, dateIso = yesterdayIso)
+        )
+      },
+      label = { Text(strings.yesterdayChip) },
+      modifier = Modifier.testTag("date_chip_yesterday"),
+    )
+    OutlinedButton(
+      onClick = {
+        dismissKeyboard()
+        onOpenDatePicker()
+      },
+      modifier = Modifier.weight(1f).testTag("pick_date_button"),
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.CalendarToday,
+        contentDescription = null,
+        modifier = Modifier.size(16.dp),
+      )
+      Spacer(modifier = Modifier.width(6.dp))
+      Text(strings.pickDateButton, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+    }
+  }
+
+  if (showRepeatSwitch) {
+    Surface(
+      color = MaterialTheme.colorScheme.surfaceContainerLow,
+      shape = RoundedCornerShape(14.dp),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          modifier = Modifier.weight(1f),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Repeat,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+          )
+          Text(
+            text = strings.repeatMonthlySwitchLabel,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+        }
+        Switch(
+          checked = form.repeatMonthly,
+          onCheckedChange = { form.repeatMonthly = it },
+          modifier = Modifier.testTag("repeat_monthly_switch"),
+        )
+      }
+    }
   }
 }
 
@@ -1406,11 +2127,6 @@ fun BudgetSetDialog(
             .pointerInput(Unit) { detectTapGestures(onTap = { dismissKeyboard() }) },
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        Text(
-          text = strings.budgetDialogDesc,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         OutlinedTextField(
           value = limitText,
           onValueChange = {

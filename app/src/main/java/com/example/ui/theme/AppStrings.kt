@@ -335,6 +335,110 @@ interface AppStrings {
   val notifPermLaterButton: String
   val notifBannerMissingTitle: String
   val notifBannerMissingDesc: String
+
+  // Home redesign, clean settings, categories & monthly PDF strings
+  val spentRingCaption: String
+  val todayShortLabel: String
+  val budgetRemainingShortLabel: String
+  val homeTodayPill: String
+  val homeMonthPill: String
+  val sectionApp: String
+  val sectionSecurity: String
+  val sectionData: String
+  val infoButtonCd: String
+  val autoBackupInfoTitle: String
+  val autoBackupInfoBody: String
+  val biometricInfoTitle: String
+  val biometricInfoBody: String
+  val manageCategoriesShortTitle: String
+  val hiddenCategoryBadge: String
+  val showCategoryCd: String
+  val hideCategoryCd: String
+  val dragReorderCd: String
+  val newCategoryChipLabel: String
+  val searchIconsPlaceholder: String
+  val noIconsFound: String
+  val deleteCategoryHasExpensesMsg: String
+  val moveExpensesToLabel: String
+  val moveAndDeleteButton: String
+  val monthlyPdfTitle: String
+  val generatePdfDialogTitle: String
+  val includeFullExpenseListLabel: String
+  val generatePdfButton: String
+  val generatingPdfLabel: String
+  val pdfReadyTitle: String
+  val sharePdfButton: String
+  val openPdfButton: String
+  val saveToDownloadsButton: String
+  val pdfSavedToDownloadsMsg: String
+  val pdfNoViewerError: String
+  val pdfSaveFailedError: String
+
+  // Income strings
+  val switchExpenseTab: String
+  val switchIncomeTab: String
+  val newIncomeTitle: String
+  val editIncomeTitle: String
+  val incomeSourceLabel: String
+  val incomeSourcePlaceholder: String
+  val incomeSourceError: String
+  val saveIncomeButton: String
+  val updateIncomeButton: String
+  val homeIncomeSavingsFormat: String
+  val reportTabSummary: String
+  val reportTabIncome: String
+  val monthlyIncomeLabel: String
+  val monthlySavingsLabel: String
+  val savingsPercentLabel: String
+  val sixMonthIncomeExpenseTitle: String
+  val incomeLegendLabel: String
+  val expenseLegendLabel: String
+  val emptyMonthIncomeTitle: String
+  val deleteIncomeTitle: String
+  val expenseCategoriesTab: String
+  val incomeCategoriesTab: String
+  val countIncomes: String
+  val countRecurringRules: String
+
+  // Per-category budget strings
+  val categoryBudgetLabel: String
+  val categoryBudgetPlaceholder: String
+  val categoryBudgetClearButton: String
+  val categoryBudgetEditCd: String
+  val categoryBudgetProgressTitle: String
+  val categoryBudgetSetHint: String
+  val categoryBudgetExceededSnackbar: String
+  val categoryBudgetAlertsTitle: String
+  val homeMonthlyBudgetExceededWarning: String
+
+  // Recurring expenses strings
+  val recurringExpensesTitle: String
+  val repeatMonthlySwitchLabel: String
+  val autoCreatedBadge: String
+  val newRecurringTitle: String
+  val editRecurringTitle: String
+  val recurringFreqLabel: String
+  val freqDaily: String
+  val freqWeekly: String
+  val freqMonthly: String
+  val freqYearly: String
+  val recurringWeekdayLabel: String
+  val recurringDayOfMonthLabel: String
+  val recurringMonthLabel: String
+  val recurringStartDateLabel: String
+  val recurringEndDateLabel: String
+  val recurringNoEndDate: String
+  val recurringRemindBeforeLabel: String
+  val remindSameDay: String
+  val remind1DayBefore: String
+  val remind3DaysBefore: String
+  val recurringNextDuePrefix: String
+  val recurringPausedBadge: String
+  val recurringEmptyTitle: String
+  val recurringEmptyDesc: String
+  val deleteRecurringTitle: String
+  val deleteRecurringKeepPastButton: String
+  val deleteRecurringDeletePastButton: String
 }
 
 object BengaliStrings : AppStrings {
@@ -659,6 +763,106 @@ object BengaliStrings : AppStrings {
   override val notifPermLaterButton = "পরে করব"
   override val notifBannerMissingTitle = "নোটিফিকেশন অনুমতি বন্ধ আছে"
   override val notifBannerMissingDesc = "নির্ধারিত কাজের রিমাইন্ডার নোটিফিকেশন পেতে অনুমতি চালু করুন।"
+
+  override val spentRingCaption = "খরচ হয়েছে"
+  override val todayShortLabel = "আজকের খরচ"
+  override val budgetRemainingShortLabel = "বাজেটের বাকি"
+  override val homeTodayPill = "আজ"
+  override val homeMonthPill = "এই মাস"
+  override val sectionApp = "অ্যাপ"
+  override val sectionSecurity = "নিরাপত্তা"
+  override val sectionData = "ডেটা"
+  override val infoButtonCd = "বিস্তারিত তথ্য"
+  override val autoBackupInfoTitle = "Google Drive অটো ব্যাকআপ"
+  override val autoBackupInfoBody = "আপনার ব্যক্তিগত Google Drive appDataFolder-এ স্বয়ংক্রিয়ভাবে নিরাপদ ব্যাকআপ সংরক্ষিত থাকে। অন্য কোনো অ্যাপ বা ব্যক্তি এটি দেখতে পারে না।"
+  override val biometricInfoTitle = "বায়োমেট্রিক আনলক"
+  override val biometricInfoBody = "অ্যাপ খোলার সময় পিন টাইপ করার বদলে ফিঙ্গারপ্রিন্ট বা ফেস আনলক ব্যবহার করুন। এটি চালু করতে আগে ৪-সংখ্যার পিন সেট করতে হবে।"
+  override val manageCategoriesShortTitle = "ক্যাটাগরি"
+  override val hiddenCategoryBadge = "লুকানো"
+  override val showCategoryCd = "ক্যাটাগরি দেখান"
+  override val hideCategoryCd = "ক্যাটাগরি লুকান"
+  override val dragReorderCd = "টেনে ক্রম পরিবর্তন করুন"
+  override val newCategoryChipLabel = "+ নতুন"
+  override val searchIconsPlaceholder = "আইকন খুঁজুন..."
+  override val noIconsFound = "কোনো আইকন পাওয়া যায়নি"
+  override val deleteCategoryHasExpensesMsg = "এই ক্যাটাগরিতে খরচ সংরক্ষিত আছে। মুছে ফেলার আগে সেগুলো কোন ক্যাটাগরিতে সরাতে চান তা বাছুন।"
+  override val moveExpensesToLabel = "খরচগুলো যেখানে যাবে:"
+  override val moveAndDeleteButton = "সরিয়ে মুছুন"
+  override val monthlyPdfTitle = "মাসিক PDF"
+  override val generatePdfDialogTitle = "মাসিক PDF রিপোর্ট"
+  override val includeFullExpenseListLabel = "সব খরচের তালিকা যুক্ত করুন"
+  override val generatePdfButton = "PDF তৈরি করুন"
+  override val generatingPdfLabel = "PDF তৈরি হচ্ছে..."
+  override val pdfReadyTitle = "PDF প্রস্তুত হয়েছে"
+  override val sharePdfButton = "শেয়ার"
+  override val openPdfButton = "খুলুন"
+  override val saveToDownloadsButton = "ডাউনলোড"
+  override val pdfSavedToDownloadsMsg = "Downloads ফোল্ডারে সেভ হয়েছে"
+  override val pdfNoViewerError = "PDF খোলার মতো কোনো অ্যাপ পাওয়া যায়নি"
+  override val pdfSaveFailedError = "PDF সেভ করা যায়নি"
+
+  override val switchExpenseTab = "খরচ"
+  override val switchIncomeTab = "আয়"
+  override val newIncomeTitle = "নতুন আয় যোগ করুন"
+  override val editIncomeTitle = "আয় সম্পাদনা করুন"
+  override val incomeSourceLabel = "উৎসের নাম"
+  override val incomeSourcePlaceholder = "যেমন: বেতন, ওভারটাইম, ব্যবসা"
+  override val incomeSourceError = "উৎসের নাম লিখুন"
+  override val saveIncomeButton = "আয় সেভ করুন"
+  override val updateIncomeButton = "পরিবর্তন সেভ করুন"
+  override val homeIncomeSavingsFormat = "এই মাসে আয় %1\$s · সঞ্চয় %2\$s"
+  override val reportTabSummary = "রিপোর্ট"
+  override val reportTabIncome = "আয়"
+  override val monthlyIncomeLabel = "মাসিক আয়"
+  override val monthlySavingsLabel = "সঞ্চয়"
+  override val savingsPercentLabel = "সঞ্চয় হার"
+  override val sixMonthIncomeExpenseTitle = "৬ মাসের আয় ও খরচ"
+  override val incomeLegendLabel = "আয়"
+  override val expenseLegendLabel = "খরচ"
+  override val emptyMonthIncomeTitle = "এই মাসে কোনো আয় যোগ করা হয়নি"
+  override val deleteIncomeTitle = "আয় মুছে ফেলবেন?"
+  override val expenseCategoriesTab = "খরচ"
+  override val incomeCategoriesTab = "আয়"
+  override val countIncomes = "আয়"
+  override val countRecurringRules = "পুনরাবৃত্ত"
+
+  override val categoryBudgetLabel = "মাসিক বাজেট (ঐচ্ছিক)"
+  override val categoryBudgetPlaceholder = "যেমন: ৫০০০"
+  override val categoryBudgetClearButton = "বাজেট সরান"
+  override val categoryBudgetEditCd = "ক্যাটাগরি বাজেট সেট করুন"
+  override val categoryBudgetProgressTitle = "ক্যাটাগরি বাজেট"
+  override val categoryBudgetSetHint = "বাজেট সেট করতে ট্যাপ করুন"
+  override val categoryBudgetExceededSnackbar = "এই ক্যাটাগরির বাজেট পার হয়েছে"
+  override val categoryBudgetAlertsTitle = "ক্যাটাগরি বাজেট অ্যালার্ট"
+  override val homeMonthlyBudgetExceededWarning = "সতর্কতা: মাসিক বাজেট ১০০% ছাড়িয়েছে"
+
+  override val recurringExpensesTitle = "পুনরাবৃত্ত খরচ"
+  override val repeatMonthlySwitchLabel = "প্রতি মাসে পুনরাবৃত্ত করুন"
+  override val autoCreatedBadge = "স্বয়ংক্রিয়"
+  override val newRecurringTitle = "নতুন পুনরাবৃত্ত খরচ"
+  override val editRecurringTitle = "পুনরাবৃত্ত খরচ সম্পাদনা"
+  override val recurringFreqLabel = "পুনরাবৃত্তির ধরন"
+  override val freqDaily = "প্রতিদিন"
+  override val freqWeekly = "প্রতি সপ্তাহ"
+  override val freqMonthly = "প্রতি মাস"
+  override val freqYearly = "প্রতি বছর"
+  override val recurringWeekdayLabel = "বার"
+  override val recurringDayOfMonthLabel = "মাসের তারিখ"
+  override val recurringMonthLabel = "মাস"
+  override val recurringStartDateLabel = "শুরুর তারিখ"
+  override val recurringEndDateLabel = "শেষ তারিখ (ঐচ্ছিক)"
+  override val recurringNoEndDate = "শেষ তারিখ নেই"
+  override val recurringRemindBeforeLabel = "আগে রিমাইন্ডার"
+  override val remindSameDay = "দিনেই"
+  override val remind1DayBefore = "১ দিন আগে"
+  override val remind3DaysBefore = "৩ দিন আগে"
+  override val recurringNextDuePrefix = "পরবর্তী:"
+  override val recurringPausedBadge = "বিরতি"
+  override val recurringEmptyTitle = "কোনো পুনরাবৃত্ত খরচ নেই"
+  override val recurringEmptyDesc = "বাসা ভাড়া, বিল বা সাবস্ক্রিপশন যোগ করলে নির্ধারিত দিনে স্বয়ংক্রিয় খরচ যোগ হবে।"
+  override val deleteRecurringTitle = "পুনরাবৃত্ত নিয়ম মুছে ফেলবেন?"
+  override val deleteRecurringKeepPastButton = "শুধু নিয়ম মুছুন (আগের খরচ থাকবে)"
+  override val deleteRecurringDeletePastButton = "নিয়ম ও স্বয়ংক্রিয় খরচ মুছুন"
 }
 
 object EnglishStrings : AppStrings {
@@ -983,6 +1187,106 @@ object EnglishStrings : AppStrings {
   override val notifPermLaterButton = "Later"
   override val notifBannerMissingTitle = "Notifications are off"
   override val notifBannerMissingDesc = "Enable notification permission so scheduled reminders can notify you."
+
+  override val spentRingCaption = "spent"
+  override val todayShortLabel = "Today's spending"
+  override val budgetRemainingShortLabel = "Budget left"
+  override val homeTodayPill = "Today"
+  override val homeMonthPill = "This Month"
+  override val sectionApp = "App"
+  override val sectionSecurity = "Security"
+  override val sectionData = "Data"
+  override val infoButtonCd = "More information"
+  override val autoBackupInfoTitle = "Google Drive Auto Backup"
+  override val autoBackupInfoBody = "Automatically saves encrypted backups in your private Google Drive appDataFolder, accessible only by this app."
+  override val biometricInfoTitle = "Biometric Unlock"
+  override val biometricInfoBody = "Use your fingerprint or face to unlock KhorochKhata quickly. Set a 4-digit PIN first before enabling biometric unlock."
+  override val manageCategoriesShortTitle = "Categories"
+  override val hiddenCategoryBadge = "Hidden"
+  override val showCategoryCd = "Show category"
+  override val hideCategoryCd = "Hide category"
+  override val dragReorderCd = "Drag to reorder"
+  override val newCategoryChipLabel = "+ New"
+  override val searchIconsPlaceholder = "Search icons..."
+  override val noIconsFound = "No matching icons"
+  override val deleteCategoryHasExpensesMsg = "This category has linked expenses. Choose which category to move them to before deleting."
+  override val moveExpensesToLabel = "Move expenses to:"
+  override val moveAndDeleteButton = "Move & Delete"
+  override val monthlyPdfTitle = "Monthly PDF"
+  override val generatePdfDialogTitle = "Monthly PDF Report"
+  override val includeFullExpenseListLabel = "Include full expense list"
+  override val generatePdfButton = "Generate PDF"
+  override val generatingPdfLabel = "Generating PDF..."
+  override val pdfReadyTitle = "PDF Ready"
+  override val sharePdfButton = "Share"
+  override val openPdfButton = "Open"
+  override val saveToDownloadsButton = "Download"
+  override val pdfSavedToDownloadsMsg = "Saved to Downloads"
+  override val pdfNoViewerError = "No PDF viewer app installed"
+  override val pdfSaveFailedError = "Could not save PDF"
+
+  override val switchExpenseTab = "Expense"
+  override val switchIncomeTab = "Income"
+  override val newIncomeTitle = "Add New Income"
+  override val editIncomeTitle = "Edit Income"
+  override val incomeSourceLabel = "Source name"
+  override val incomeSourcePlaceholder = "e.g. Salary, Overtime, Business"
+  override val incomeSourceError = "Please enter an income source"
+  override val saveIncomeButton = "Save Income"
+  override val updateIncomeButton = "Save Changes"
+  override val homeIncomeSavingsFormat = "This month income %1\$s · Savings %2\$s"
+  override val reportTabSummary = "Report"
+  override val reportTabIncome = "Income"
+  override val monthlyIncomeLabel = "Monthly Income"
+  override val monthlySavingsLabel = "Savings"
+  override val savingsPercentLabel = "Savings Rate"
+  override val sixMonthIncomeExpenseTitle = "6-Month Income vs Expenses"
+  override val incomeLegendLabel = "Income"
+  override val expenseLegendLabel = "Expenses"
+  override val emptyMonthIncomeTitle = "No income recorded for this month"
+  override val deleteIncomeTitle = "Delete Income?"
+  override val expenseCategoriesTab = "Expense"
+  override val incomeCategoriesTab = "Income"
+  override val countIncomes = "Income"
+  override val countRecurringRules = "Recurring"
+
+  override val categoryBudgetLabel = "Monthly Budget (Optional)"
+  override val categoryBudgetPlaceholder = "e.g. 5000"
+  override val categoryBudgetClearButton = "Remove Budget"
+  override val categoryBudgetEditCd = "Set category budget"
+  override val categoryBudgetProgressTitle = "Category Budgets"
+  override val categoryBudgetSetHint = "Tap to set budget"
+  override val categoryBudgetExceededSnackbar = "Category budget exceeded"
+  override val categoryBudgetAlertsTitle = "Category budget alerts"
+  override val homeMonthlyBudgetExceededWarning = "Warning: Monthly budget exceeded 100%"
+
+  override val recurringExpensesTitle = "Recurring Expenses"
+  override val repeatMonthlySwitchLabel = "Repeat every month"
+  override val autoCreatedBadge = "Auto"
+  override val newRecurringTitle = "New Recurring Expense"
+  override val editRecurringTitle = "Edit Recurring Expense"
+  override val recurringFreqLabel = "Frequency"
+  override val freqDaily = "Daily"
+  override val freqWeekly = "Weekly"
+  override val freqMonthly = "Monthly"
+  override val freqYearly = "Yearly"
+  override val recurringWeekdayLabel = "Weekday"
+  override val recurringDayOfMonthLabel = "Day of Month"
+  override val recurringMonthLabel = "Month"
+  override val recurringStartDateLabel = "Start Date"
+  override val recurringEndDateLabel = "End Date (Optional)"
+  override val recurringNoEndDate = "No end date"
+  override val recurringRemindBeforeLabel = "Remind Before"
+  override val remindSameDay = "Same day"
+  override val remind1DayBefore = "1 day before"
+  override val remind3DaysBefore = "3 days before"
+  override val recurringNextDuePrefix = "Next:"
+  override val recurringPausedBadge = "Paused"
+  override val recurringEmptyTitle = "No recurring expenses yet"
+  override val recurringEmptyDesc = "Add rent, utility bills, or subscriptions to auto-log them on due dates."
+  override val deleteRecurringTitle = "Delete Recurring Rule?"
+  override val deleteRecurringKeepPastButton = "Delete Rule Only (Keep Past Entries)"
+  override val deleteRecurringDeletePastButton = "Delete Rule & Auto Entries"
 }
 
 val LocalAppStrings = staticCompositionLocalOf<AppStrings> { BengaliStrings }

@@ -20,8 +20,13 @@ data class BackupPayload(
   val todoItems: List<TodoItemEntity> = emptyList(),
   val profile: BackupProfileData? = null,
   val customCategories: List<CustomCategoryConfig> = emptyList(),
+  val categories: List<CategoryEntity> = emptyList(),
   val expenseDraft: ExpenseDraft? = null,
   val expenseEditDrafts: Map<Long, ExpenseDraft> = emptyMap(),
+  val incomes: List<IncomeEntity> = emptyList(),
+  val recurringRules: List<RecurringRuleEntity> = emptyList(),
+  val incomeDraft: IncomeDraft? = null,
+  val incomeEditDrafts: Map<Long, IncomeDraft> = emptyMap(),
 )
 
 object BackupJsonCodec {
@@ -34,14 +39,47 @@ object BackupJsonCodec {
     todoItems: List<TodoItemEntity> = emptyList(),
     profile: BackupProfileData? = null,
     customCategories: List<CustomCategoryConfig> = emptyList(),
+    categories: List<CategoryEntity> = emptyList(),
     expenseDraft: ExpenseDraft? = null,
     expenseEditDrafts: Map<Long, ExpenseDraft> = emptyMap(),
+    incomes: List<IncomeEntity> = emptyList(),
+    recurringRules: List<RecurringRuleEntity> = emptyList(),
+    incomeDraft: IncomeDraft? = null,
+    incomeEditDrafts: Map<Long, IncomeDraft> = emptyMap(),
   ): String {
     val root = JSONObject()
     root.put("app", "khorochkhata")
-    root.put("version", 6)
+    root.put("version", 8)
     root.put("exportedDateIso", exportedDateIso)
     root.put("exportedAtMillis", System.currentTimeMillis())
+
+    val categoriesArray = JSONArray()
+    categories.forEach { c ->
+      categoriesArray.put(
+        JSONObject().apply {
+          put("id", c.id)
+          put("name", c.name)
+          put("nameEn", c.nameEn)
+          put("iconKey", c.iconKey)
+          put("colorHex", c.colorHex)
+          put("sortOrder", c.sortOrder)
+          put("isDefault", c.isDefault)
+          put("isHidden", c.isHidden)
+          put("legacyKey", c.legacyKey)
+          put("namePlaceholder", c.namePlaceholder)
+          put("placeLabel", c.placeLabel)
+          put("isIncome", c.isIncome)
+          if (c.monthlyBudget != null && c.monthlyBudget > 0.0) {
+            put("monthlyBudget", c.monthlyBudget)
+          } else {
+            put("monthlyBudget", JSONObject.NULL)
+          }
+        }
+      )
+    }
+    if (categoriesArray.length() > 0) {
+      root.put("categories", categoriesArray)
+    }
 
     val expensesArray = JSONArray()
     expenses.forEach { e ->
@@ -51,12 +89,16 @@ object BackupJsonCodec {
           put("amount", e.amount)
           put("itemName", e.itemName)
           put("category", e.category)
+          put("categoryId", e.categoryId)
           put("place", e.place)
           put("note", e.note)
           put("dateIso", e.dateIso)
           put("yearMonth", e.yearMonth)
           put("isNeeded", e.isNeeded)
           put("createdAt", e.createdAt)
+          put("isAutoCreated", e.isAutoCreated)
+          put("recurringRuleId", e.recurringRuleId ?: JSONObject.NULL)
+          put("recurringDueDateIso", e.recurringDueDateIso ?: JSONObject.NULL)
         }
       )
     }
@@ -70,6 +112,7 @@ object BackupJsonCodec {
           put("name", s.name)
           put("estimatedPrice", s.estimatedPrice)
           put("category", s.category)
+          put("categoryId", s.categoryId)
           put("place", s.place)
           put("isBought", s.isBought)
           if (s.linkedExpenseId != null) {
@@ -153,17 +196,79 @@ object BackupJsonCodec {
       }
     }
 
+    val incomesArray = JSONArray()
+    incomes.forEach { inc ->
+      incomesArray.put(
+        JSONObject().apply {
+          put("id", inc.id)
+          put("amount", inc.amount)
+          put("sourceName", inc.sourceName)
+          put("category", inc.category)
+          put("categoryId", inc.categoryId)
+          put("note", inc.note)
+          put("dateIso", inc.dateIso)
+          put("yearMonth", inc.yearMonth)
+          put("createdAt", inc.createdAt)
+        }
+      )
+    }
+    root.put("incomes", incomesArray)
+
+    val recurringArray = JSONArray()
+    recurringRules.forEach { rule ->
+      recurringArray.put(
+        JSONObject().apply {
+          put("id", rule.id)
+          put("itemName", rule.itemName)
+          put("amount", rule.amount)
+          put("category", rule.category)
+          put("categoryId", rule.categoryId)
+          put("place", rule.place)
+          put("isNeeded", rule.isNeeded)
+          put("frequency", rule.frequency)
+          put("weekday", rule.weekday)
+          put("dayOfMonth", rule.dayOfMonth)
+          put("monthOfYear", rule.monthOfYear)
+          put("startDateIso", rule.startDateIso)
+          put("endDateIso", rule.endDateIso ?: JSONObject.NULL)
+          put("remindDaysBefore", rule.remindDaysBefore)
+          put("isPaused", rule.isPaused)
+          put("lastProcessedDateIso", rule.lastProcessedDateIso ?: JSONObject.NULL)
+          put("lastRemindedDueDateIso", rule.lastRemindedDueDateIso ?: JSONObject.NULL)
+          put("createdAt", rule.createdAt)
+        }
+      )
+    }
+    root.put("recurringRules", recurringArray)
+
+    if (incomeDraft != null && incomeDraft.hasAnyUserData()) {
+      root.put("incomeDraft", IncomeDraftCodec.toJsonObject(incomeDraft))
+    }
+
+    if (incomeEditDrafts.isNotEmpty()) {
+      val editObj = JSONObject()
+      incomeEditDrafts.forEach { (id, draft) ->
+        editObj.put(id.toString(), IncomeDraftCodec.toJsonObject(draft))
+      }
+      if (editObj.length() > 0) {
+        root.put("incomeEditDrafts", editObj)
+      }
+    }
+
     return root.toString(2)
   }
 
   fun decode(rawJson: String): Result<BackupPayload> {
     return runCatching {
       val root = JSONObject(rawJson)
-      // Keep backward compatibility with legacy backups containing assistantItems, notes, checklists, or screenTimeBackup
+      // Keep backward compatibility with legacy backups
       if (!root.has("expenses") &&
         !root.has("shoppingItems") &&
         !root.has("monthlyBudgets") &&
         !root.has("todoItems") &&
+        !root.has("categories") &&
+        !root.has("incomes") &&
+        !root.has("recurringRules") &&
         !root.has("assistantItems") &&
         !root.has("notes") &&
         !root.has("checklists") &&
@@ -174,10 +279,39 @@ object BackupJsonCodec {
 
       val exportedDate = root.optString("exportedDateIso", "")
 
+      val categories = mutableListOf<CategoryEntity>()
+      val categoriesArray = root.optJSONArray("categories") ?: JSONArray()
+      for (i in 0 until categoriesArray.length()) {
+        val obj = categoriesArray.optJSONObject(i) ?: continue
+        val name = obj.optString("name", "").trim()
+        if (name.isBlank()) continue
+        val catBudget =
+          if (obj.isNull("monthlyBudget")) null
+          else obj.optDouble("monthlyBudget", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+        categories.add(
+          CategoryEntity(
+            id = obj.optLong("id", 0L),
+            name = name,
+            nameEn = obj.optString("nameEn", name).trim(),
+            iconKey = obj.optString("iconKey", "category").trim(),
+            colorHex = obj.optLong("colorHex", 0xFF5C768DL),
+            sortOrder = obj.optInt("sortOrder", i),
+            isDefault = obj.optBoolean("isDefault", false),
+            isHidden = obj.optBoolean("isHidden", false),
+            legacyKey = obj.optString("legacyKey", "").trim(),
+            namePlaceholder = obj.optString("namePlaceholder", "").trim(),
+            placeLabel = obj.optString("placeLabel", "").trim(),
+            isIncome = obj.optBoolean("isIncome", false),
+            monthlyBudget = catBudget,
+          )
+        )
+      }
+
       val customCategories =
         root.optJSONArray("customCategories")?.let { CustomCategoryCodec.decode(it.toString()) }
           ?: emptyList()
-      val customCategoryKeys = customCategories.map { it.key }.toSet()
+      val customCategoryKeys =
+        (customCategories.map { it.key } + categories.map { it.legacyKey }).filter { it.isNotBlank() }.toSet()
 
       val expenses = mutableListOf<ExpenseEntity>()
       val expensesArray = root.optJSONArray("expenses") ?: JSONArray()
@@ -193,18 +327,28 @@ object BackupJsonCodec {
           } else {
             ExpenseCategory.fromKey(rawCat).name
           }
+        val recRuleId =
+          if (obj.isNull("recurringRuleId")) null
+          else obj.optLong("recurringRuleId", 0L).takeIf { it > 0L }
+        val recDueIso =
+          if (obj.isNull("recurringDueDateIso")) null
+          else obj.optString("recurringDueDateIso", "").ifBlank { null }
         expenses.add(
           ExpenseEntity(
             id = obj.optLong("id", 0L),
             amount = obj.getDouble("amount"),
             itemName = obj.optString("itemName", ""),
             category = resolvedCategoryKey,
+            categoryId = obj.optLong("categoryId", 0L),
             place = obj.optString("place", ""),
             note = obj.optString("note", ""),
             dateIso = dateIso,
             yearMonth = yearMonth,
             isNeeded = obj.optBoolean("isNeeded", true),
             createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+            isAutoCreated = obj.optBoolean("isAutoCreated", false),
+            recurringRuleId = recRuleId,
+            recurringDueDateIso = recDueIso,
           )
         )
       }
@@ -228,6 +372,7 @@ object BackupJsonCodec {
             name = obj.getString("name"),
             estimatedPrice = obj.getDouble("estimatedPrice"),
             category = resolvedCategoryKey,
+            categoryId = obj.optLong("categoryId", 0L),
             place = obj.optString("place", ""),
             isBought = obj.optBoolean("isBought", false),
             linkedExpenseId = linkedId,
@@ -363,6 +508,100 @@ object BackupJsonCodec {
           }
         }.getOrDefault(emptyMap())
 
+      val incomes = mutableListOf<IncomeEntity>()
+      val incomesArray = root.optJSONArray("incomes") ?: JSONArray()
+      for (i in 0 until incomesArray.length()) {
+        val obj = incomesArray.optJSONObject(i) ?: continue
+        val dateIso = obj.optString("dateIso", "").ifBlank { continue }
+        val yearMonth =
+          obj.optString("yearMonth", "").ifBlank { BengaliFormatters.yearMonthFromDate(dateIso) }
+        val rawCat = obj.optString("category", IncomeCategory.OTHER_INCOME.legacyKey)
+        val resolvedCategoryKey =
+          if (rawCat.startsWith("custom_", ignoreCase = true) || customCategoryKeys.contains(rawCat)) {
+            rawCat
+          } else {
+            IncomeCategory.fromKey(rawCat).legacyKey
+          }
+        incomes.add(
+          IncomeEntity(
+            id = obj.optLong("id", 0L),
+            amount = obj.optDouble("amount", 0.0),
+            sourceName = obj.optString("sourceName", ""),
+            category = resolvedCategoryKey,
+            categoryId = obj.optLong("categoryId", 0L),
+            note = obj.optString("note", ""),
+            dateIso = dateIso,
+            yearMonth = yearMonth,
+            createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+          )
+        )
+      }
+
+      val recurringRules = mutableListOf<RecurringRuleEntity>()
+      val recurringArray = root.optJSONArray("recurringRules") ?: JSONArray()
+      for (i in 0 until recurringArray.length()) {
+        val obj = recurringArray.optJSONObject(i) ?: continue
+        val itemName = obj.optString("itemName", "").trim()
+        val startDateIso = obj.optString("startDateIso", "").trim()
+        if (itemName.isBlank() || startDateIso.isBlank()) continue
+        val rawCat = obj.optString("category", "OTHER")
+        val resolvedCategoryKey =
+          if (rawCat.startsWith("custom_", ignoreCase = true) || customCategoryKeys.contains(rawCat)) {
+            rawCat
+          } else {
+            ExpenseCategory.fromKey(rawCat).name
+          }
+        recurringRules.add(
+          RecurringRuleEntity(
+            id = obj.optLong("id", 0L),
+            itemName = itemName,
+            amount = obj.optDouble("amount", 0.0),
+            category = resolvedCategoryKey,
+            categoryId = obj.optLong("categoryId", 0L),
+            place = obj.optString("place", ""),
+            isNeeded = obj.optBoolean("isNeeded", true),
+            frequency = RecurringFrequency.fromKey(obj.optString("frequency", "MONTHLY")).key,
+            weekday = obj.optInt("weekday", 1),
+            dayOfMonth = obj.optInt("dayOfMonth", 1).coerceIn(1, 31),
+            monthOfYear = obj.optInt("monthOfYear", 1).coerceIn(1, 12),
+            startDateIso = startDateIso,
+            endDateIso =
+              if (obj.isNull("endDateIso")) null
+              else obj.optString("endDateIso", "").ifBlank { null },
+            remindDaysBefore = obj.optInt("remindDaysBefore", 1),
+            isPaused = obj.optBoolean("isPaused", false),
+            lastProcessedDateIso =
+              if (obj.isNull("lastProcessedDateIso")) null
+              else obj.optString("lastProcessedDateIso", "").ifBlank { null },
+            lastRemindedDueDateIso =
+              if (obj.isNull("lastRemindedDueDateIso")) null
+              else obj.optString("lastRemindedDueDateIso", "").ifBlank { null },
+            createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+          )
+        )
+      }
+
+      val incomeDraft =
+        runCatching {
+          root.optJSONObject("incomeDraft")
+            ?.let { IncomeDraftCodec.fromJsonObject(it) }
+            ?.takeIf { it.hasAnyUserData() }
+        }.getOrNull()
+
+      val incomeEditDrafts =
+        runCatching {
+          val obj = root.optJSONObject("incomeEditDrafts") ?: return@runCatching emptyMap()
+          buildMap<Long, IncomeDraft> {
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+              val k = keys.next()
+              val id = k.toLongOrNull() ?: continue
+              val draftObj = obj.optJSONObject(k) ?: continue
+              put(id, IncomeDraftCodec.fromJsonObject(draftObj))
+            }
+          }
+        }.getOrDefault(emptyMap())
+
       BackupPayload(
         exportedDateIso = exportedDate,
         expenses = expenses,
@@ -371,8 +610,13 @@ object BackupJsonCodec {
         todoItems = todoItems,
         profile = profile,
         customCategories = customCategories,
+        categories = categories,
         expenseDraft = expenseDraft,
         expenseEditDrafts = expenseEditDrafts,
+        incomes = incomes,
+        recurringRules = recurringRules,
+        incomeDraft = incomeDraft,
+        incomeEditDrafts = incomeEditDrafts,
       )
     }
   }

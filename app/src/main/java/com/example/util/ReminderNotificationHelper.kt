@@ -19,8 +19,11 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.ExpenseEntity
+import com.example.data.RecurringRuleEntity
 import com.example.data.ReminderRepeat
 import com.example.data.TodoItemEntity
+import com.example.receiver.RecurringExpenseActionReceiver
 import com.example.receiver.TaskReminderActionReceiver
 import com.example.ui.theme.AppLanguage
 import java.util.Calendar
@@ -212,6 +215,20 @@ object ReminderNotificationHelper {
 
   fun notificationIdForTask(taskId: Long): Int = 10_000 + (abs(taskId) % 50_000L).toInt()
 
+  fun notificationIdForRecurringCreated(expenseId: Long): Int =
+    110_000 + (abs(expenseId) % 40_000L).toInt()
+
+  fun notificationIdForRecurringUpcoming(ruleId: Long): Int =
+    160_000 + (abs(ruleId) % 40_000L).toInt()
+
+  fun notificationIdForCategoryBudget(categoryId: Long, thresholdPercent: Int): Int =
+    210_000 + (abs(categoryId) % 10_000L).toInt() * 2 + if (thresholdPercent >= 100) 1 else 0
+
+  fun cancelNotificationById(context: Context, notificationId: Int) {
+    if (notificationId <= 0) return
+    runCatching { NotificationManagerCompat.from(context).cancel(notificationId) }
+  }
+
   fun cancelReminderNotification(context: Context, taskId: Long) {
     if (taskId <= 0L) return
     runCatching {
@@ -354,6 +371,204 @@ object ReminderNotificationHelper {
         .setContentIntent(contentPendingIntent)
         .addAction(0, markDoneLabel, markDonePendingIntent)
         .addAction(0, snoozeLabel, snoozePendingIntent)
+        .build()
+
+    runCatching {
+      NotificationManagerCompat.from(context).notify(notifId, notification)
+    }
+  }
+
+  fun showRecurringUpcomingNotification(
+    context: Context,
+    rule: RecurringRuleEntity,
+    dueDateIso: String,
+    language: AppLanguage,
+  ) {
+    if (!areNotificationsEnabled(context)) return
+    ensureChannel(context, language)
+
+    val notifId = notificationIdForRecurringUpcoming(rule.id)
+    val launchIntent =
+      Intent(context, MainActivity::class.java).apply {
+        flags =
+          Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP
+        putExtra(MainActivity.EXTRA_OPEN_ROUTE, "recurring")
+      }
+    val contentPendingIntent =
+      PendingIntent.getActivity(
+        context,
+        170_000 + (abs(rule.id) % 20_000L).toInt(),
+        launchIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+
+    val amountLabel = BengaliFormatters.formatTaka(rule.amount, language = language)
+    val dateLabel = BengaliFormatters.formatBengaliShortDate(dueDateIso, language)
+    val title =
+      if (language == AppLanguage.ENGLISH) "Upcoming Recurring Expense"
+      else "আসন্ন পুনরাবৃত্ত খরচ"
+    val body =
+      if (language == AppLanguage.ENGLISH) {
+        "${rule.itemName} ($amountLabel) due on $dateLabel"
+      } else {
+        "${rule.itemName} ($amountLabel) • তারিখ: $dateLabel"
+      }
+    val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+    val notification =
+      NotificationCompat.Builder(context, CHANNEL_REMINDERS_ID)
+        .setSmallIcon(R.mipmap.ic_launcher)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setCategory(NotificationCompat.CATEGORY_REMINDER)
+        .setDefaults(NotificationCompat.DEFAULT_ALL)
+        .setSound(defaultSoundUri)
+        .setVibrate(REMINDER_VIBRATION_PATTERN)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .setAutoCancel(true)
+        .setContentIntent(contentPendingIntent)
+        .build()
+
+    runCatching {
+      NotificationManagerCompat.from(context).notify(notifId, notification)
+    }
+  }
+
+  fun showRecurringCreatedNotification(
+    context: Context,
+    expense: ExpenseEntity,
+    language: AppLanguage,
+  ) {
+    if (!areNotificationsEnabled(context)) return
+    ensureChannel(context, language)
+
+    val notifId = notificationIdForRecurringCreated(expense.id)
+    val editIntent =
+      Intent(context, MainActivity::class.java).apply {
+        flags =
+          Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP
+        putExtra(MainActivity.EXTRA_OPEN_ROUTE, "home")
+        putExtra(MainActivity.EXTRA_OPEN_EDIT_EXPENSE_ID, expense.id)
+      }
+    val editPendingIntent =
+      PendingIntent.getActivity(
+        context,
+        120_000 + (abs(expense.id) % 20_000L).toInt(),
+        editIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+
+    val cancelIntent =
+      Intent(context, RecurringExpenseActionReceiver::class.java).apply {
+        action = RecurringExpenseActionReceiver.ACTION_CANCEL_AUTO_EXPENSE
+        putExtra(RecurringExpenseActionReceiver.EXTRA_EXPENSE_ID, expense.id)
+        putExtra(RecurringExpenseActionReceiver.EXTRA_NOTIFICATION_ID, notifId)
+      }
+    val cancelPendingIntent =
+      PendingIntent.getBroadcast(
+        context,
+        140_000 + (abs(expense.id) % 20_000L).toInt(),
+        cancelIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+
+    val amountLabel = BengaliFormatters.formatTaka(expense.amount, language = language)
+    val title =
+      if (language == AppLanguage.ENGLISH) "Recurring expense added"
+      else "স্বয়ংক্রিয় খরচ যোগ হয়েছে"
+    val body = "${expense.itemName} • $amountLabel"
+    val editLabel = if (language == AppLanguage.ENGLISH) "Edit" else "সম্পাদনা"
+    val cancelLabel = if (language == AppLanguage.ENGLISH) "Cancel" else "বাতিল"
+    val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+    val notification =
+      NotificationCompat.Builder(context, CHANNEL_REMINDERS_ID)
+        .setSmallIcon(R.mipmap.ic_launcher)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setCategory(NotificationCompat.CATEGORY_REMINDER)
+        .setDefaults(NotificationCompat.DEFAULT_ALL)
+        .setSound(defaultSoundUri)
+        .setVibrate(REMINDER_VIBRATION_PATTERN)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .setAutoCancel(true)
+        .setContentIntent(editPendingIntent)
+        .addAction(0, editLabel, editPendingIntent)
+        .addAction(0, cancelLabel, cancelPendingIntent)
+        .build()
+
+    runCatching {
+      NotificationManagerCompat.from(context).notify(notifId, notification)
+    }
+  }
+
+  fun showCategoryBudgetAlertNotification(
+    context: Context,
+    categoryName: String,
+    spent: Double,
+    budget: Double,
+    thresholdPercent: Int,
+    yearMonth: String,
+    categoryId: Long,
+    language: AppLanguage,
+  ) {
+    if (!areNotificationsEnabled(context)) return
+    ensureChannel(context, language)
+
+    val notifId = notificationIdForCategoryBudget(categoryId, thresholdPercent)
+    val launchIntent =
+      Intent(context, MainActivity::class.java).apply {
+        flags =
+          Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP
+        putExtra(MainActivity.EXTRA_OPEN_ROUTE, "report")
+      }
+    val pendingIntent =
+      PendingIntent.getActivity(
+        context,
+        230_000 + (abs(categoryId) % 20_000L).toInt() + thresholdPercent,
+        launchIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+
+    val spentStr = BengaliFormatters.formatTaka(spent, language = language)
+    val budgetStr = BengaliFormatters.formatTaka(budget, language = language)
+    val is100 = thresholdPercent >= 100
+    val title =
+      if (language == AppLanguage.ENGLISH) {
+        if (is100) "$categoryName budget reached 100%" else "$categoryName budget reached 80%"
+      } else {
+        if (is100) "$categoryName ক্যাটাগরির বাজেট ১০০% পূর্ণ"
+        else "$categoryName ক্যাটাগরির বাজেট ৮০% ছাড়িয়েছে"
+      }
+    val body =
+      if (language == AppLanguage.ENGLISH) {
+        "Spent $spentStr of $budgetStr (${BengaliFormatters.formatBengaliMonthYear(yearMonth, language)})"
+      } else {
+        "$budgetStr এর মধ্যে $spentStr খরচ হয়েছে (${BengaliFormatters.formatBengaliMonthYear(yearMonth, language)})"
+      }
+    val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+    val notification =
+      NotificationCompat.Builder(context, CHANNEL_REMINDERS_ID)
+        .setSmallIcon(R.mipmap.ic_launcher)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setCategory(NotificationCompat.CATEGORY_REMINDER)
+        .setDefaults(NotificationCompat.DEFAULT_ALL)
+        .setSound(defaultSoundUri)
+        .setVibrate(REMINDER_VIBRATION_PATTERN)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .setAutoCancel(true)
+        .setContentIntent(pendingIntent)
         .build()
 
     runCatching {

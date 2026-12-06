@@ -6,8 +6,10 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
 import com.example.data.CategoryCatalog
+import com.example.data.CategoryItem
 import com.example.data.CustomCategoryConfig
 import com.example.data.ExpenseEntity
+import com.example.data.IncomeEntity
 import com.example.ui.theme.AppLanguage
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -19,6 +21,23 @@ object CsvExporter {
     expenses: List<ExpenseEntity>,
     language: AppLanguage,
     customCategories: List<CustomCategoryConfig> = emptyList(),
+    incomes: List<IncomeEntity> = emptyList(),
+  ): String {
+    return exportExpensesToCsv(
+      expenses = expenses,
+      language = language,
+      categories = CategoryCatalog.resolveAll(customCategories) +
+        CategoryCatalog.defaultIncomeEntities().map { CategoryCatalog.fromEntity(it) },
+      incomes = incomes,
+    )
+  }
+
+  @JvmName("exportExpensesToCsvWithCategories")
+  fun exportExpensesToCsv(
+    expenses: List<ExpenseEntity>,
+    language: AppLanguage,
+    categories: List<CategoryItem>,
+    incomes: List<IncomeEntity> = emptyList(),
   ): String {
     val sb = StringBuilder()
     sb.append('\uFEFF')
@@ -29,7 +48,8 @@ object CsvExporter {
     }
 
     expenses.forEach { exp ->
-      val catLabel = CategoryCatalog.resolve(exp.category, customCategories).label(language)
+      val catLabel =
+        CategoryCatalog.resolveForExpense(exp.categoryId, exp.category, categories).label(language)
       val typeLabel =
         if (language == AppLanguage.ENGLISH) {
           if (exp.isNeeded) "Needed" else "Not Needed"
@@ -48,6 +68,27 @@ object CsvExporter {
             typeLabel,
             amountStr,
             exp.note,
+          )
+          .joinToString(",") { escapeCsvCell(it) }
+      sb.appendLine(row)
+    }
+
+    incomes.forEach { inc ->
+      val catLabel =
+        CategoryCatalog.resolveForIncome(inc.categoryId, inc.category, categories).label(language)
+      val entryTypeLabel = if (language == AppLanguage.ENGLISH) "Income" else "আয়"
+      val amountStr =
+        if (inc.amount % 1.0 == 0.0) inc.amount.toLong().toString() else inc.amount.toString()
+
+      val row =
+        listOf(
+            inc.dateIso,
+            inc.sourceName,
+            catLabel,
+            "",
+            entryTypeLabel,
+            amountStr,
+            inc.note,
           )
           .joinToString(",") { escapeCsvCell(it) }
       sb.appendLine(row)

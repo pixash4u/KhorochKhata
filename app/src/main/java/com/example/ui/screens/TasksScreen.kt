@@ -232,37 +232,9 @@ fun TasksScreen(
       item(key = "add_and_sort_header") {
         Row(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
+          horizontalArrangement = Arrangement.End,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.weight(1f, fill = false),
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.NotificationsActive,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp),
-              )
-              Text(
-                text = strings.todoOfflineSavedHint,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-          }
-
-          Spacer(modifier = Modifier.width(8.dp))
-
           Button(
             onClick = {
               editingItem = null
@@ -887,7 +859,7 @@ private fun TodoItemCard(
 @Composable
 private fun EmptyTodoStateCard(
   title: String,
-  desc: String,
+  @Suppress("UNUSED_PARAMETER") desc: String,
   addLabel: String,
   onAddClick: () -> Unit,
 ) {
@@ -911,11 +883,6 @@ private fun EmptyTodoStateCard(
         text = title,
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold,
-      )
-      Text(
-        text = desc,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
       Spacer(modifier = Modifier.height(4.dp))
       FilledTonalButton(

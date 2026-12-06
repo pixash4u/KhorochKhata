@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,27 +11,56 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.CategoryCatalog
+import com.example.data.CategoryItem
+import com.example.data.IncomeEntity
 import com.example.ui.components.BudgetProgressCard
+import com.example.ui.components.CategoryBudgetDialog
+import com.example.ui.components.CategoryBudgetProgressCard
 import com.example.ui.components.CategoryPieChartCard
 import com.example.ui.components.DailySpendingBarChartCard
 import com.example.ui.components.NeededVsUnneededCard
 import com.example.ui.components.PlaceTopSpendingCard
+import com.example.ui.components.SixMonthIncomeExpenseChartCard
 import com.example.ui.components.TopPurchasedItemsCard
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalAppStrings
+import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.viewmodel.ExpenseTrackerUiState
 import com.example.ui.viewmodel.PieChartDateRange
 import com.example.util.BengaliFormatters
@@ -42,10 +72,19 @@ fun MonthlyReportScreen(
   onSetOrEditBudget: () -> Unit,
   onSelectPieRange: (PieChartDateRange) -> Unit,
   onSelectCustomPieRange: (String, String) -> Unit,
+  onOpenPdfDialog: () -> Unit = {},
+  onUpdateCategoryBudget: (categoryId: Long, monthlyBudget: Double?) -> Unit = { _, _ -> },
+  onEditIncome: (IncomeEntity) -> Unit = {},
+  onDeleteIncome: (IncomeEntity) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val strings = LocalAppStrings.current
   val lang = LocalAppLanguage.current
+  val semantic = LocalSemanticColors.current
+
+  var showIncomeTab by rememberSaveable { mutableStateOf(false) }
+  var budgetEditingCategory by remember { mutableStateOf<CategoryItem?>(null) }
+
   val activeDaysCount = uiState.dailySpendingPoints.count { it.total > 0.0 }
   val avgPerActiveDay =
     if (activeDaysCount > 0) {
@@ -69,94 +108,421 @@ fun MonthlyReportScreen(
         )
       }
 
-      item(key = "report_summary") {
-        Card(
-          modifier = Modifier.fillMaxWidth().testTag("monthly_summary_card"),
-          shape = RoundedCornerShape(22.dp),
-          colors =
-            CardDefaults.cardColors(
-              containerColor = MaterialTheme.colorScheme.primaryContainer
-            ),
+      item(key = "report_tab_switch") {
+        Surface(
+          shape = RoundedCornerShape(50),
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          modifier = Modifier.fillMaxWidth().height(46.dp),
         ) {
-          Column(modifier = Modifier.fillMaxWidth().padding(18.dp)) {
-            Text(
-              text =
-                "${BengaliFormatters.formatBengaliMonthYear(uiState.selectedYearMonth, lang)}${strings.reportMonthTotalSuffix}",
-              style = MaterialTheme.typography.titleMedium,
-              color = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-              text = BengaliFormatters.formatTaka(uiState.monthlyTotal, language = lang),
-              style = MaterialTheme.typography.displaySmall,
-              fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.onPrimaryContainer,
-              modifier = Modifier.testTag("monthly_total_amount"),
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-              ReportMiniStat(
-                label = strings.dailyAvgLabel,
-                value = BengaliFormatters.formatTaka(avgPerActiveDay, language = lang),
-                modifier = Modifier.weight(1f),
-              )
-              ReportMiniStat(
-                label = strings.totalEntriesLabel,
-                value = BengaliFormatters.formatInt(uiState.monthlyExpenses.size, lang),
-                modifier = Modifier.weight(1f),
-              )
-            }
+          Row(
+            modifier = Modifier.fillMaxSize().padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            listOf(false to strings.reportTabSummary, true to strings.reportTabIncome)
+              .forEach { (isIncome, label) ->
+                val selected = showIncomeTab == isIncome
+                Surface(
+                  onClick = { showIncomeTab = isIncome },
+                  shape = RoundedCornerShape(50),
+                  color =
+                    if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                  modifier =
+                    Modifier.weight(1f)
+                      .fillMaxSize()
+                      .testTag(if (isIncome) "report_tab_income" else "report_tab_summary"),
+                ) {
+                  Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Text(
+                      text = label,
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                      color =
+                        if (selected) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
+              }
           }
         }
       }
 
-      item(key = "report_budget") {
-        BudgetProgressCard(
-          yearMonth = uiState.selectedYearMonth,
-          monthlyTotal = uiState.monthlyTotal,
-          budget = uiState.monthlyBudget,
-          progressRatio = uiState.budgetProgressRatio,
-          isWarning80 = uiState.isBudgetWarning80,
-          isExceeded = uiState.isBudgetExceeded,
-          onSetOrEditBudget = onSetOrEditBudget,
+      if (showIncomeTab) {
+        item(key = "income_month_header") {
+          Card(
+            modifier = Modifier.fillMaxWidth().testTag("income_tab_summary_card"),
+            shape = RoundedCornerShape(22.dp),
+            colors =
+              CardDefaults.cardColors(
+                containerColor = semantic.neededContainer.copy(alpha = 0.72f)
+              ),
+          ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(18.dp)) {
+              Text(
+                text = strings.monthlyIncomeLabel,
+                style = MaterialTheme.typography.titleMedium,
+                color = semantic.neededContent,
+              )
+              Spacer(modifier = Modifier.height(4.dp))
+              Text(
+                text = BengaliFormatters.formatTaka(uiState.monthlyIncomeTotal, language = lang),
+                style = MaterialTheme.typography.displaySmall,
+                fontWeight = FontWeight.Bold,
+                color = semantic.neededContent,
+                modifier = Modifier.testTag("income_tab_total_amount"),
+              )
+            }
+          }
+        }
+
+        if (uiState.monthlyIncomes.isEmpty()) {
+          item(key = "income_empty_state") {
+            Card(
+              modifier = Modifier.fillMaxWidth(),
+              shape = RoundedCornerShape(20.dp),
+              colors =
+                CardDefaults.cardColors(
+                  containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                ),
+            ) {
+              Column(
+                modifier = Modifier.fillMaxWidth().padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.AccountBalanceWallet,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                  modifier = Modifier.size(40.dp),
+                )
+                Text(
+                  text = strings.emptyMonthIncomeTitle,
+                  style = MaterialTheme.typography.titleMedium,
+                  textAlign = TextAlign.Center,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
+        } else {
+          item(key = "income_list_card") {
+            Surface(
+              shape = RoundedCornerShape(20.dp),
+              color = MaterialTheme.colorScheme.surfaceContainerLow,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(modifier = Modifier.fillMaxWidth()) {
+                uiState.monthlyIncomes.forEachIndexed { index, income ->
+                  IncomeRowItem(
+                    income = income,
+                    incomeCategories = uiState.incomeCategories,
+                    onEdit = { onEditIncome(income) },
+                    onDelete = { onDeleteIncome(income) },
+                    showDivider = index < uiState.monthlyIncomes.lastIndex,
+                  )
+                }
+              }
+            }
+          }
+        }
+      } else {
+        item(key = "report_summary") {
+          Card(
+            modifier = Modifier.fillMaxWidth().testTag("monthly_summary_card"),
+            shape = RoundedCornerShape(22.dp),
+            colors =
+              CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer
+              ),
+          ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(18.dp)) {
+              Text(
+                text =
+                  "${BengaliFormatters.formatBengaliMonthYear(uiState.selectedYearMonth, lang)}${strings.reportMonthTotalSuffix}",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+              Spacer(modifier = Modifier.height(6.dp))
+              Text(
+                text = BengaliFormatters.formatTaka(uiState.monthlyTotal, language = lang),
+                style = MaterialTheme.typography.displaySmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.testTag("monthly_total_amount"),
+              )
+              Spacer(modifier = Modifier.height(12.dp))
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                ReportMiniStat(
+                  label = strings.dailyAvgLabel,
+                  value = BengaliFormatters.formatTaka(avgPerActiveDay, language = lang),
+                  modifier = Modifier.weight(1f),
+                )
+                ReportMiniStat(
+                  label = strings.totalEntriesLabel,
+                  value = BengaliFormatters.formatInt(uiState.monthlyExpenses.size, lang),
+                  modifier = Modifier.weight(1f),
+                )
+              }
+            }
+          }
+        }
+
+        item(key = "report_income_savings") {
+          val savingsColor =
+            if (uiState.monthlySavings < 0.0) MaterialTheme.colorScheme.error
+            else semantic.neededContent
+          Card(
+            modifier = Modifier.fillMaxWidth().testTag("report_income_savings_card"),
+            shape = RoundedCornerShape(20.dp),
+            colors =
+              CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+              ),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(14.dp),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              ReportMiniStat(
+                label = strings.monthlyIncomeLabel,
+                value = BengaliFormatters.formatTaka(uiState.monthlyIncomeTotal, language = lang),
+                valueColor = semantic.neededContent,
+                modifier = Modifier.weight(1f),
+              )
+              ReportMiniStat(
+                label = strings.monthlySavingsLabel,
+                value = BengaliFormatters.formatTaka(uiState.monthlySavings, language = lang),
+                valueColor = savingsColor,
+                modifier = Modifier.weight(1f),
+              )
+              ReportMiniStat(
+                label = strings.savingsPercentLabel,
+                value = BengaliFormatters.formatPercentBengali(uiState.monthlySavingsPercent, lang),
+                valueColor = savingsColor,
+                modifier = Modifier.weight(0.85f),
+              )
+            }
+          }
+        }
+
+        item(key = "report_six_month_income_expense") {
+          SixMonthIncomeExpenseChartCard(points = uiState.sixMonthIncomeExpensePoints)
+        }
+
+        item(key = "report_monthly_pdf") {
+          FilledTonalButton(
+            onClick = onOpenPdfDialog,
+            shape = RoundedCornerShape(16.dp),
+            modifier =
+              Modifier.fillMaxWidth().height(48.dp).testTag("report_monthly_pdf_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.PictureAsPdf,
+              contentDescription = null,
+              modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text = strings.monthlyPdfTitle,
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+
+        item(key = "report_budget") {
+          BudgetProgressCard(
+            yearMonth = uiState.selectedYearMonth,
+            monthlyTotal = uiState.monthlyTotal,
+            budget = uiState.monthlyBudget,
+            progressRatio = uiState.budgetProgressRatio,
+            isWarning80 = uiState.isBudgetWarning80,
+            isExceeded = uiState.isBudgetExceeded,
+            onSetOrEditBudget = onSetOrEditBudget,
+          )
+        }
+
+        if (uiState.categoryBudgetProgressList.isNotEmpty()) {
+          item(key = "report_category_budgets") {
+            CategoryBudgetProgressCard(
+              items = uiState.categoryBudgetProgressList,
+              onCategoryClick = { budgetEditingCategory = it.categoryItem },
+            )
+          }
+        }
+
+        item(key = "report_needed_vs_unneeded") {
+          NeededVsUnneededCard(
+            neededTotal = uiState.monthlyNeededTotal,
+            unneededTotal = uiState.monthlyUnneededTotal,
+          )
+        }
+
+        item(key = "report_pie_chart") {
+          CategoryPieChartCard(
+            summaries = uiState.pieCategorySummaries,
+            totalAmount = uiState.pieChartTotal,
+            entriesCount = uiState.pieChartEntriesCount,
+            selectedRange = uiState.pieChartRange,
+            rangeStartIso = uiState.pieRangeStartIso,
+            rangeEndIso = uiState.pieRangeEndIso,
+            previousPeriodTotal = uiState.pieChartPreviousTotal,
+            onSelectRange = onSelectPieRange,
+            onSelectCustomRange = onSelectCustomPieRange,
+          )
+        }
+
+        item(key = "report_top_items") {
+          TopPurchasedItemsCard(items = uiState.topPurchasedItems)
+        }
+
+        item(key = "report_top_places") {
+          PlaceTopSpendingCard(places = uiState.topPlaces)
+        }
+
+        item(key = "report_daily_bar_chart") {
+          DailySpendingBarChartCard(dailyPoints = uiState.dailySpendingPoints)
+        }
+      }
+    }
+  }
+
+  budgetEditingCategory?.let { cat ->
+    CategoryBudgetDialog(
+      category = cat,
+      onDismiss = { budgetEditingCategory = null },
+      onSave = { budget ->
+        onUpdateCategoryBudget(cat.id, budget)
+        budgetEditingCategory = null
+      },
+    )
+  }
+}
+
+@Composable
+private fun IncomeRowItem(
+  income: IncomeEntity,
+  incomeCategories: List<CategoryItem>,
+  onEdit: () -> Unit,
+  onDelete: () -> Unit,
+  showDivider: Boolean,
+) {
+  val strings = LocalAppStrings.current
+  val lang = LocalAppLanguage.current
+  val semantic = LocalSemanticColors.current
+  val category = CategoryCatalog.resolveForIncome(income.categoryId, income.category, incomeCategories)
+  val primaryTitle = income.sourceName.ifBlank { category.label(lang) }
+  val dateStr = BengaliFormatters.formatBengaliShortDate(income.dateIso, lang)
+  val subtitle = "${category.label(lang)} · $dateStr"
+
+  Column(modifier = Modifier.fillMaxWidth()) {
+    Row(
+      modifier =
+        Modifier.fillMaxWidth()
+          .padding(horizontal = 16.dp, vertical = 12.dp)
+          .testTag("income_row_${income.id}"),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Box(
+        modifier =
+          Modifier.size(44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(category.accentColor.copy(alpha = 0.14f)),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = category.icon,
+          contentDescription = category.label(lang),
+          tint = category.accentColor,
+          modifier = Modifier.size(22.dp),
         )
       }
 
-      item(key = "report_needed_vs_unneeded") {
-        NeededVsUnneededCard(
-          neededTotal = uiState.monthlyNeededTotal,
-          unneededTotal = uiState.monthlyUnneededTotal,
+      Spacer(modifier = Modifier.width(12.dp))
+
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+      ) {
+        Text(
+          text = primaryTitle,
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onSurface,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
-      }
-
-      item(key = "report_pie_chart") {
-        CategoryPieChartCard(
-          summaries = uiState.pieCategorySummaries,
-          totalAmount = uiState.pieChartTotal,
-          entriesCount = uiState.pieChartEntriesCount,
-          selectedRange = uiState.pieChartRange,
-          rangeStartIso = uiState.pieRangeStartIso,
-          rangeEndIso = uiState.pieRangeEndIso,
-          previousPeriodTotal = uiState.pieChartPreviousTotal,
-          onSelectRange = onSelectPieRange,
-          onSelectCustomRange = onSelectCustomPieRange,
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
+        if (income.note.isNotBlank()) {
+          Text(
+            text = income.note,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
       }
 
-      item(key = "report_top_items") {
-        TopPurchasedItemsCard(items = uiState.topPurchasedItems)
-      }
+      Spacer(modifier = Modifier.width(8.dp))
 
-      item(key = "report_top_places") {
-        PlaceTopSpendingCard(places = uiState.topPlaces)
+      Column(horizontalAlignment = Alignment.End) {
+        Text(
+          text = BengaliFormatters.formatTaka(income.amount, language = lang),
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold,
+          color = semantic.neededContent,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          IconButton(
+            onClick = onEdit,
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .size(40.dp)
+                .testTag("edit_income_${income.id}"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Edit,
+              contentDescription = strings.editAction,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+          IconButton(
+            onClick = onDelete,
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .size(40.dp)
+                .testTag("delete_income_${income.id}"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.DeleteOutline,
+              contentDescription = strings.deleteAction,
+              tint = MaterialTheme.colorScheme.error,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+        }
       }
+    }
 
-      item(key = "report_daily_bar_chart") {
-        DailySpendingBarChartCard(dailyPoints = uiState.dailySpendingPoints)
-      }
+    if (showDivider) {
+      HorizontalDivider(
+        color = MaterialTheme.colorScheme.outlineVariant,
+        thickness = 0.8.dp,
+        modifier = Modifier.padding(horizontal = 16.dp),
+      )
     }
   }
 }
@@ -166,6 +532,7 @@ private fun ReportMiniStat(
   label: String,
   value: String,
   modifier: Modifier = Modifier,
+  valueColor: Color = MaterialTheme.colorScheme.onSurface,
 ) {
   Card(
     modifier = modifier,
@@ -180,13 +547,17 @@ private fun ReportMiniStat(
         text = label,
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
       Spacer(modifier = Modifier.height(2.dp))
       Text(
         text = value,
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.onSurface,
+        color = valueColor,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
     }
   }

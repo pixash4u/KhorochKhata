@@ -30,3 +30,15 @@
 
 # Biometric
 -keep class androidx.biometric.** { *; }
+
+# FileProvider for PDF share & open
+-keep class androidx.core.content.FileProvider { *; }
+
+# WorkManager
+-keep class * extends androidx.work.ListenableWorker {
+  public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class * extends androidx.work.CoroutineWorker {
+  public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+

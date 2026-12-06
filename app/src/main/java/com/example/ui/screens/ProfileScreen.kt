@@ -436,19 +436,12 @@ fun ProfileScreen(
                   tint = MaterialTheme.colorScheme.primary,
                   modifier = Modifier.size(26.dp),
                 )
-                Column {
-                  Text(
-                    text = strings.defaultBudgetLabel,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                  )
-                  Text(
-                    text = strings.defaultBudgetHelper,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
+                Text(
+                  text = strings.defaultBudgetLabel,
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
               }
 
               OutlinedTextField(
@@ -600,23 +593,13 @@ fun ProfileScreen(
                   tint = MaterialTheme.colorScheme.primary,
                   modifier = Modifier.size(26.dp),
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(
-                    text = strings.googleAccountSectionTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                  )
-                  Text(
-                    text =
-                      if (isAutoBackupActive) strings.autoBackupStatusActive
-                      else strings.autoBackupStatusOff,
-                    style = MaterialTheme.typography.bodySmall,
-                    color =
-                      if (isAutoBackupActive) semantic.neededContent
-                      else MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
+                Text(
+                  text = strings.googleAccountSectionTitle,
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  modifier = Modifier.weight(1f),
+                )
                 if (uiState.isDriveBusy) {
                   CircularProgressIndicator(
                     modifier = Modifier.size(22.dp),
@@ -866,18 +849,11 @@ fun ProfileScreen(
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                   )
-                  Column {
-                    Text(
-                      text = strings.darkModeTitle,
-                      style = MaterialTheme.typography.titleSmall,
-                      color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                      text = if (isDarkMode) strings.darkModeOnDesc else strings.darkModeOffDesc,
-                      style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                  }
+                  Text(
+                    text = strings.darkModeTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
                 }
                 Switch(
                   checked = isDarkMode,
@@ -1138,7 +1114,7 @@ private fun QuickSummaryStatTile(
 private fun ProfileActionLinkRow(
   icon: androidx.compose.ui.graphics.vector.ImageVector,
   title: String,
-  subtitle: String,
+  @Suppress("UNUSED_PARAMETER") subtitle: String,
   onClick: () -> Unit,
   testTag: String,
 ) {
@@ -1167,19 +1143,13 @@ private fun ProfileActionLinkRow(
           )
         }
       }
-      Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = title,
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.SemiBold,
-          color = MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-          text = subtitle,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.weight(1f),
+      )
       Icon(
         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
         contentDescription = null,

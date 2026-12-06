@@ -18,8 +18,8 @@ android {
     targetSdk = 36
     val ciVersionCode = (project.findProperty("ciVersionCode") as? String)?.toIntOrNull()
     val ciVersionName = (project.findProperty("ciVersionName") as? String)?.takeIf { it.isNotBlank() }
-    versionCode = ciVersionCode ?: 3
-    versionName = ciVersionName ?: "1.2"
+    versionCode = ciVersionCode ?: 4
+    versionName = ciVersionName ?: "1.3"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -108,6 +108,7 @@ dependencies {
   implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
+  implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)

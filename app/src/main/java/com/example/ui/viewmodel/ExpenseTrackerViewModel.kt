@@ -16,6 +16,7 @@ import com.example.data.BackupJsonCodec
 import com.example.data.BackupPayload
 import com.example.data.BackupProfileData
 import com.example.data.CategoryCatalog
+import com.example.data.CategoryEntity
 import com.example.data.CategoryItem
 import com.example.data.CustomCategoryConfig
 import com.example.data.DriveAuthOutcome
@@ -24,15 +25,25 @@ import com.example.data.ExpenseDraft
 import com.example.data.ExpenseEntity
 import com.example.data.ExpenseRepository
 import com.example.data.GoogleDriveBackupManager
+import com.example.data.IncomeCategory
+import com.example.data.IncomeDraft
+import com.example.data.IncomeEntity
 import com.example.data.MonthlyBudgetEntity
+import com.example.data.RecurringFrequency
+import com.example.data.RecurringRuleEntity
 import com.example.data.ReminderRepeat
 import com.example.data.ShoppingItemEntity
 import com.example.data.TodoItemEntity
 import com.example.data.UserProfilePrefs
 import com.example.ui.theme.AppLanguage
+import com.example.worker.RecurringExecutionCoordinator
+import com.example.worker.RecurringExpenseScheduler
 import com.example.util.AvatarStorageHelper
 import com.example.util.BengaliFormatters
 import com.example.util.CsvExporter
+import com.example.util.GeneratedPdfResult
+import com.example.util.MonthlyPdfGenerator
+import com.example.util.MonthlyPdfReportInput
 import com.example.util.PinHasher
 import com.example.util.ReminderNotificationHelper
 import com.example.util.TaskReminderScheduler
@@ -96,6 +107,20 @@ data class DailySpendingPoint(
   val total: Double,
 )
 
+data class MonthlyIncomeExpensePoint(
+  val yearMonth: String,
+  val monthLabel: String,
+  val income: Double,
+  val expense: Double,
+)
+
+data class CategoryBudgetProgressItem(
+  val categoryItem: CategoryItem,
+  val spent: Double,
+  val budget: Double,
+  val ratio: Float,
+)
+
 enum class PendingDrivePurpose {
   SIGN_IN_BACKUP,
   MANUAL_BACKUP,
@@ -116,11 +141,21 @@ enum class PieChartDateRange(val key: String) {
   CUSTOM("custom"),
 }
 
+sealed interface PdfReportUiState {
+  data object Idle : PdfReportUiState
+  data object Generating : PdfReportUiState
+  data class Ready(val result: GeneratedPdfResult) : PdfReportUiState
+  data class Error(val message: String) : PdfReportUiState
+}
+
 data class ExpenseTrackerUiState(
   val todayIso: String = BengaliFormatters.currentDateIso(),
   val selectedYearMonth: String = BengaliFormatters.currentYearMonth(),
   val homeShowAllMonth: Boolean = false,
   val categories: List<CategoryItem> = CategoryCatalog.resolveAll(emptyList()),
+  val visibleCategories: List<CategoryItem> = CategoryCatalog.resolveAll(emptyList()),
+  val entryCategories: List<CategoryItem> = CategoryCatalog.resolveAll(emptyList()),
+  val categoryExpenseCounts: Map<Long, Int> = emptyMap(),
   val customCategoryConfigs: List<CustomCategoryConfig> = emptyList(),
   val selectedCategoryFilterKey: String? = null,
   val searchQuery: String = "",
@@ -183,6 +218,25 @@ data class ExpenseTrackerUiState(
   val hasAskedNotificationPermission: Boolean = false,
   val newExpenseDraft: ExpenseDraft? = null,
   val editExpenseDrafts: Map<Long, ExpenseDraft> = emptyMap(),
+  val incomeCategories: List<CategoryItem> =
+    CategoryCatalog.defaultIncomeEntities().map(CategoryCatalog::fromEntity),
+  val visibleIncomeCategories: List<CategoryItem> =
+    CategoryCatalog.defaultIncomeEntities().map(CategoryCatalog::fromEntity),
+  val entryIncomeCategories: List<CategoryItem> =
+    CategoryCatalog.defaultIncomeEntities().map(CategoryCatalog::fromEntity),
+  val categoryIncomeCounts: Map<Long, Int> = emptyMap(),
+  val monthlyIncomes: List<IncomeEntity> = emptyList(),
+  val monthlyIncomeTotal: Double = 0.0,
+  val monthlySavings: Double = 0.0,
+  val monthlySavingsPercent: Float = 0f,
+  val sixMonthIncomeExpensePoints: List<MonthlyIncomeExpensePoint> = emptyList(),
+  val categoryBudgetProgressList: List<CategoryBudgetProgressItem> = emptyList(),
+  val recurringRules: List<RecurringRuleEntity> = emptyList(),
+  val categoryBudgetAlertsEnabled: Boolean = true,
+  val totalStoredIncomesCount: Int = 0,
+  val totalStoredRecurringRulesCount: Int = 0,
+  val newIncomeDraft: IncomeDraft? = null,
+  val editIncomeDrafts: Map<Long, IncomeDraft> = emptyMap(),
 ) {
   val hasUnsavedNewExpenseDraft: Boolean
     get() = newExpenseDraft?.hasAnyUserData() == true
@@ -211,15 +265,25 @@ class ExpenseTrackerViewModel(
   private val reminderClockTickFlow = MutableStateFlow(0L)
   private val newDraftOverrideFlow = MutableStateFlow<DraftOverrideSlot?>(null)
   private val editDraftsOverrideFlow = MutableStateFlow<Map<Long, ExpenseDraft?>>(emptyMap())
+  private val newIncomeDraftOverrideFlow = MutableStateFlow<IncomeDraftOverrideSlot?>(null)
+  private val editIncomeDraftsOverrideFlow = MutableStateFlow<Map<Long, IncomeDraft?>>(emptyMap())
   private val optimisticExpenseFlow = MutableStateFlow(OptimisticExpenseState())
   private val tempOptimisticIdCounter = AtomicLong(-1L)
 
   @Volatile private var latestPinHash: String? = null
   @Volatile private var latestLanguage: AppLanguage = AppLanguage.BENGALI
+  @Volatile
+  private var latestResolvedCategories: List<CategoryItem> = CategoryCatalog.resolveAll(emptyList())
+  @Volatile
+  private var latestResolvedIncomeCategories: List<CategoryItem> =
+    CategoryCatalog.defaultIncomeEntities().map(CategoryCatalog::fromEntity)
   private var suppressNextBackgroundLock = false
   private var hasAttemptedAutoBackupThisSession = false
   private var hasRunDeferredMaintenance = false
   private var pendingCalendarSyncItemId: Long? = null
+
+  private val _pdfReportState = MutableStateFlow<PdfReportUiState>(PdfReportUiState.Idle)
+  val pdfReportState: StateFlow<PdfReportUiState> = _pdfReportState
 
   private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
   val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
@@ -231,6 +295,16 @@ class ExpenseTrackerViewModel(
         else "দুঃখিত! একটি সমস্যা হয়েছে। আবার চেষ্টা করুন।"
       )
     }
+
+  init {
+    viewModelScope.launch(Dispatchers.IO + safeExceptionHandler) {
+      repository.ensureCategoriesSeeded()
+      val legacyCats = preferencesRepository.customCategories.first()
+      if (legacyCats.isNotEmpty()) {
+        repository.syncLegacyCustomCategories(legacyCats)
+      }
+    }
+  }
 
   private val _toastMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
   val toastMessages: SharedFlow<String> = _toastMessages.asSharedFlow()
@@ -335,8 +409,9 @@ class ExpenseTrackerViewModel(
     combine(
       repository.observeRecentPlaces(),
       repository.observeRecentItemNames(),
-    ) { places, items ->
-      places to items
+      repository.observeAllCategories(),
+    ) { places, items, categoryEntities ->
+      SuggestionsAndCategoriesSlice(places, items, categoryEntities)
     }
 
   private val todoAndOptimisticFlow =
@@ -376,6 +451,47 @@ class ExpenseTrackerViewModel(
       )
     }
 
+  private val incomeDraftsSliceFlow =
+    combine(
+      preferencesRepository.incomeDraft,
+      preferencesRepository.incomeEditDrafts,
+      newIncomeDraftOverrideFlow,
+      editIncomeDraftsOverrideFlow,
+    ) { persistedNew, persistedEdits, newOverride, editOverrides ->
+      val effectiveNew =
+        when (newOverride) {
+          is IncomeDraftOverrideSlot.Value -> newOverride.draft
+          null -> persistedNew
+        }?.takeIf { it.hasAnyUserData() }
+      val effectiveEdits =
+        buildMap {
+          putAll(persistedEdits)
+          editOverrides.forEach { (id, overrideDraft) ->
+            if (overrideDraft == null) remove(id) else put(id, overrideDraft)
+          }
+        }
+      IncomeDraftSlice(
+        newIncomeDraft = effectiveNew,
+        editIncomeDrafts = effectiveEdits,
+      )
+    }
+
+  private val incomeAndRecurringFlow =
+    combine(
+      repository.observeAllIncomes(),
+      repository.observeAllRecurringRules(),
+      preferencesRepository.categoryBudgetAlertsEnabled,
+      incomeDraftsSliceFlow,
+    ) { incomes, rules, alertsEnabled, incDraftSlice ->
+      IncomeAndRecurringSlice(
+        allIncomes = incomes,
+        recurringRules = rules,
+        categoryBudgetAlertsEnabled = alertsEnabled,
+        newIncomeDraft = incDraftSlice.newIncomeDraft,
+        editIncomeDrafts = incDraftSlice.editIncomeDrafts,
+      )
+    }
+
   val uiState: StateFlow<ExpenseTrackerUiState> =
     combine(
       baseFilterStateFlow,
@@ -388,17 +504,19 @@ class ExpenseTrackerViewModel(
       securityAndLangFlow,
       todoAndOptimisticFlow,
       draftsSliceFlow,
+      incomeAndRecurringFlow,
     ) { values ->
       val filter = values[0] as FilterSlice
       @Suppress("UNCHECKED_CAST") val todayList = values[1] as List<ExpenseEntity>
       @Suppress("UNCHECKED_CAST") val monthList = values[2] as List<ExpenseEntity>
       val budget = values[3] as MonthlyBudgetEntity?
       @Suppress("UNCHECKED_CAST") val shoppingList = values[4] as List<ShoppingItemEntity>
-      @Suppress("UNCHECKED_CAST") val suggestions = values[5] as Pair<List<String>, List<String>>
+      val suggestions = values[5] as SuggestionsAndCategoriesSlice
       val backupSlice = values[6] as BackupSlice
       val securitySlice = values[7] as SecuritySlice
       val todoSlice = values[8] as TodoAndOptimisticSlice
       val draftSlice = values[9] as DraftSlice
+      val incomeAndRecurringSlice = values[10] as IncomeAndRecurringSlice
 
       buildUiState(
         filter = filter,
@@ -406,12 +524,14 @@ class ExpenseTrackerViewModel(
         monthlyExpenses = monthList,
         budget = budget,
         shoppingItems = shoppingList,
-        recentPlaces = suggestions.first,
-        recentItemNames = suggestions.second,
+        recentPlaces = suggestions.recentPlaces,
+        recentItemNames = suggestions.recentItemNames,
+        categoryEntities = suggestions.categories,
         backupSlice = backupSlice,
         securitySlice = securitySlice,
         todoSlice = todoSlice,
         draftSlice = draftSlice,
+        incomeAndRecurringSlice = incomeAndRecurringSlice,
       )
     }
       .flowOn(Dispatchers.Default)
@@ -428,6 +548,13 @@ class ExpenseTrackerViewModel(
     if (hasRunDeferredMaintenance) return
     hasRunDeferredMaintenance = true
     viewModelScope.launch(Dispatchers.IO + safeExceptionHandler) {
+      runCatching { repository.ensureCategoriesSeeded() }
+      runCatching {
+        val legacyCats = preferencesRepository.customCategories.first()
+        if (legacyCats.isNotEmpty()) {
+          repository.syncLegacyCustomCategories(legacyCats)
+        }
+      }
       runCatching { preferencesRepository.cleanupLegacyScreenTimePreferences() }
     }
   }
@@ -558,6 +685,98 @@ class ExpenseTrackerViewModel(
     }
   }
 
+  suspend fun createOrUpdateCategorySuspend(
+    editingId: Long? = null,
+    editingKey: String? = null,
+    nameBn: String,
+    nameEn: String = "",
+    iconKey: String,
+    colorHex: Long,
+    placeLabel: String = "",
+    namePlaceholder: String = "",
+    isIncome: Boolean = false,
+    monthlyBudget: Double? = null,
+  ): CategoryItem {
+    val cleanBn = nameBn.trim()
+    val cleanEn = nameEn.trim().ifBlank { cleanBn }
+    val saved =
+      withContext(Dispatchers.IO) {
+        repository.saveCategory(
+          editingId = editingId,
+          legacyKeyHint = editingKey,
+          nameBn = cleanBn,
+          nameEn = cleanEn,
+          iconKey = iconKey,
+          colorHex = colorHex,
+          placeLabel = placeLabel.trim(),
+          namePlaceholder = namePlaceholder.trim(),
+          isIncome = isIncome,
+          monthlyBudget = monthlyBudget,
+        )
+      }
+    val item = CategoryCatalog.fromEntity(saved)
+    val isEditing = (editingId != null && editingId > 0L) || !editingKey.isNullOrBlank()
+    _snackbarMessages.tryEmit(
+      if (latestLanguage == AppLanguage.ENGLISH) {
+        if (isEditing) "Category updated: $cleanEn" else "Category added: $cleanEn"
+      } else {
+        if (isEditing) "ক্যাটাগরি আপডেট হয়েছে: $cleanBn" else "নতুন ক্যাটাগরি যোগ হয়েছে: $cleanBn"
+      }
+    )
+    return item
+  }
+
+  fun saveCategory(
+    editingId: Long?,
+    editingKey: String?,
+    nameBn: String,
+    nameEn: String = "",
+    iconKey: String,
+    colorHex: Long,
+    placeLabel: String = "",
+    namePlaceholder: String = "",
+    isIncome: Boolean = false,
+    monthlyBudget: Double? = null,
+  ) {
+    if (nameBn.isBlank()) return
+    viewModelScope.launch(safeExceptionHandler) {
+      createOrUpdateCategorySuspend(
+        editingId = editingId,
+        editingKey = editingKey,
+        nameBn = nameBn,
+        nameEn = nameEn,
+        iconKey = iconKey,
+        colorHex = colorHex,
+        placeLabel = placeLabel,
+        namePlaceholder = namePlaceholder,
+        isIncome = isIncome,
+        monthlyBudget = monthlyBudget,
+      )
+    }
+  }
+
+  fun updateCategoryBudget(categoryId: Long, monthlyBudget: Double?) {
+    viewModelScope.launch(safeExceptionHandler) {
+      val valid = monthlyBudget?.takeIf { it.isFinite() && it > 0.0 }
+      withContext(Dispatchers.IO) {
+        repository.updateCategoryBudget(categoryId, valid)
+      }
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) {
+          if (valid != null) "Category budget saved" else "Category budget removed"
+        } else {
+          if (valid != null) "ক্যাটাগরি বাজেট সেভ হয়েছে" else "ক্যাটাগরি বাজেট সরানো হয়েছে"
+        }
+      )
+    }
+  }
+
+  fun setCategoryBudgetAlertsEnabled(enabled: Boolean) {
+    viewModelScope.launch(safeExceptionHandler) {
+      preferencesRepository.setCategoryBudgetAlertsEnabled(enabled)
+    }
+  }
+
   fun saveCustomCategory(
     editingKey: String?,
     nameBn: String,
@@ -567,43 +786,87 @@ class ExpenseTrackerViewModel(
     placeLabel: String = "",
     namePlaceholder: String = "",
   ) {
-    val cleanBn = nameBn.trim()
-    if (cleanBn.isBlank()) return
-    val cleanEn = nameEn.trim().ifBlank { cleanBn }
-    viewModelScope.launch {
-      val targetKey = editingKey?.takeIf { it.isNotBlank() } ?: CategoryCatalog.newCustomKey()
-      preferencesRepository.upsertCustomCategory(
-        CustomCategoryConfig(
-          key = targetKey,
-          nameBn = cleanBn,
-          nameEn = cleanEn,
-          iconKey = iconKey,
-          colorHex = colorHex,
-          placeLabel = placeLabel.trim(),
-          namePlaceholder = namePlaceholder.trim(),
-        )
-      )
-      val isEditing = !editingKey.isNullOrBlank()
-      _snackbarMessages.tryEmit(
-        if (latestLanguage == AppLanguage.ENGLISH) {
-          if (isEditing) "Category updated: $cleanEn" else "Category added: $cleanEn"
-        } else {
-          if (isEditing) "ক্যাটাগরি আপডেট হয়েছে: $cleanBn" else "নতুন ক্যাটাগরি যোগ হয়েছে: $cleanBn"
+    saveCategory(
+      editingId = null,
+      editingKey = editingKey,
+      nameBn = nameBn,
+      nameEn = nameEn,
+      iconKey = iconKey,
+      colorHex = colorHex,
+      placeLabel = placeLabel,
+      namePlaceholder = namePlaceholder,
+    )
+  }
+
+  fun toggleCategoryHidden(categoryId: Long, hidden: Boolean) {
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) { repository.setCategoryHidden(categoryId, hidden) }
+      if (hidden) {
+        val catKey = latestResolvedCategories.firstOrNull { it.id == categoryId }?.key
+        if (catKey != null && selectedCategoryFilterFlow.value == catKey) {
+          selectedCategoryFilterFlow.value = null
         }
+      }
+    }
+  }
+
+  fun reorderCategories(orderedIds: List<Long>) {
+    if (orderedIds.isEmpty()) return
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) { repository.updateCategoryOrders(orderedIds) }
+    }
+  }
+
+  fun deleteCustomCategoryAndReassign(categoryId: Long, targetCategoryId: Long?) {
+    viewModelScope.launch(safeExceptionHandler) {
+      val catKey = latestResolvedCategories.firstOrNull { it.id == categoryId }?.key
+      val deleted =
+        withContext(Dispatchers.IO) {
+          repository.deleteCategoryAndReassign(categoryId, targetCategoryId)
+        }
+      if (deleted) {
+        if (catKey != null && selectedCategoryFilterFlow.value == catKey) {
+          selectedCategoryFilterFlow.value = null
+        }
+        _snackbarMessages.tryEmit(
+          if (latestLanguage == AppLanguage.ENGLISH) "Category deleted"
+          else "ক্যাটাগরি মুছে ফেলা হয়েছে"
+        )
+      }
+    }
+  }
+
+  fun resetDefaultCategory(categoryId: Long) {
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) { repository.resetBuiltInCategory(categoryId) }
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "Category reset to default"
+        else "ক্যাটাগরি ডিফল্টে রিসেট হয়েছে"
       )
     }
   }
 
   fun deleteOrResetCategory(key: String) {
     val isBuiltIn = ExpenseCategory.entries.any { it.name == key }
-    viewModelScope.launch {
-      if (!isBuiltIn) {
-        repository.reassignDeletedCategoryToOther(key)
-        if (selectedCategoryFilterFlow.value == key) {
-          selectedCategoryFilterFlow.value = null
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) {
+        val snapshot = repository.getAllCategoriesSnapshot()
+        val match = snapshot.firstOrNull { it.legacyKey == key }
+        if (match != null) {
+          if (match.isDefault) {
+            repository.resetBuiltInCategory(match.id)
+          } else {
+            val otherId = snapshot.firstOrNull { it.legacyKey == ExpenseCategory.OTHER.name }?.id
+            repository.deleteCategoryAndReassign(match.id, otherId)
+          }
+        } else if (!isBuiltIn) {
+          repository.reassignDeletedCategoryToOther(key)
         }
+        preferencesRepository.deleteOrResetCustomCategory(key)
       }
-      preferencesRepository.deleteOrResetCustomCategory(key)
+      if (!isBuiltIn && selectedCategoryFilterFlow.value == key) {
+        selectedCategoryFilterFlow.value = null
+      }
       _snackbarMessages.tryEmit(
         if (latestLanguage == AppLanguage.ENGLISH) {
           if (isBuiltIn) "Category reset to default" else "Category deleted"
@@ -674,6 +937,7 @@ class ExpenseTrackerViewModel(
     note: String,
     dateIso: String,
     isNeeded: Boolean,
+    repeatMonthly: Boolean = false,
   ) {
     if (!amount.isFinite() || amount <= 0.0) return
     if (editingId == null) {
@@ -688,13 +952,15 @@ class ExpenseTrackerViewModel(
     val yearMonth = BengaliFormatters.yearMonthFromDate(dateIso)
     val nowMs = System.currentTimeMillis()
     val tempId = if (editingId == null) tempOptimisticIdCounter.getAndDecrement() else null
+    val resolvedCategory = CategoryCatalog.resolveForExpense(0L, categoryKey, latestResolvedCategories)
 
     val optimisticEntity =
       ExpenseEntity(
         id = editingId ?: tempId!!,
         amount = amount,
         itemName = trimmedItemName,
-        category = categoryKey,
+        category = resolvedCategory.key,
+        categoryId = resolvedCategory.id,
         place = trimmedPlace,
         note = trimmedNote,
         dateIso = dateIso,
@@ -717,14 +983,96 @@ class ExpenseTrackerViewModel(
 
     viewModelScope.launch(safeExceptionHandler) {
       val dbEntity = optimisticEntity.copy(id = editingId ?: 0L)
+      var categoryExceededSnackbar = false
       val saveResult =
         withContext(Dispatchers.IO) {
           runCatching {
-            repository.saveExpense(dbEntity)
+            val savedExpenseId = repository.saveExpense(dbEntity)
             if (editingId == null) {
               preferencesRepository.clearExpenseDraft()
+              if (repeatMonthly) {
+                val day = dateIso.takeLast(2).toIntOrNull()?.coerceIn(1, 31) ?: 1
+                val ruleTitle = trimmedItemName.ifBlank { resolvedCategory.label(latestLanguage) }
+                val rule =
+                  RecurringRuleEntity(
+                    itemName = ruleTitle,
+                    amount = amount,
+                    category = resolvedCategory.key,
+                    categoryId = resolvedCategory.id,
+                    place = trimmedPlace,
+                    isNeeded = isNeeded,
+                    frequency = RecurringFrequency.MONTHLY.key,
+                    dayOfMonth = day,
+                    startDateIso = dateIso,
+                    endDateIso = null,
+                    remindDaysBefore = 1,
+                    isPaused = false,
+                    lastProcessedDateIso = dateIso,
+                  )
+                repository.saveRecurringRule(rule)
+                appContext?.let { ctx -> RecurringExpenseScheduler.ensureDailyScheduled(ctx) }
+              }
             } else {
               preferencesRepository.clearEditExpenseDraft(editingId)
+            }
+
+            // Check per-category budget thresholds
+            val freshCategories =
+              repository.getAllCategoriesSnapshot().map(CategoryCatalog::fromEntity)
+            val targetCat =
+              freshCategories.firstOrNull { !it.isIncome && it.id == resolvedCategory.id }
+                ?: resolvedCategory
+            val catBudget = targetCat.monthlyBudget
+            if (catBudget != null && catBudget > 0.0 && savedExpenseId > 0L) {
+              val monthSpent =
+                repository
+                  .getAllExpensesSnapshot()
+                  .filter {
+                    it.yearMonth == yearMonth &&
+                      (it.categoryId == targetCat.id ||
+                        (it.categoryId <= 0L && it.category.equals(targetCat.key, ignoreCase = true)))
+                  }
+                  .sumOf { it.amount }
+              val ratio = monthSpent / catBudget
+              if (ratio > 1.0) {
+                categoryExceededSnackbar = true
+              }
+              val alertsEnabled = preferencesRepository.categoryBudgetAlertsEnabled.first()
+              if (alertsEnabled) {
+                if (ratio >= 1.0) {
+                  val key100 = "$yearMonth|${targetCat.id}|100"
+                  if (preferencesRepository.markCategoryBudgetAlertTriggered(key100)) {
+                    appContext?.let { ctx ->
+                      ReminderNotificationHelper.showCategoryBudgetAlertNotification(
+                        context = ctx,
+                        categoryName = targetCat.label(latestLanguage),
+                        spent = monthSpent,
+                        budget = catBudget,
+                        thresholdPercent = 100,
+                        yearMonth = yearMonth,
+                        categoryId = targetCat.id,
+                        language = latestLanguage,
+                      )
+                    }
+                  }
+                } else if (ratio >= 0.80) {
+                  val key80 = "$yearMonth|${targetCat.id}|80"
+                  if (preferencesRepository.markCategoryBudgetAlertTriggered(key80)) {
+                    appContext?.let { ctx ->
+                      ReminderNotificationHelper.showCategoryBudgetAlertNotification(
+                        context = ctx,
+                        categoryName = targetCat.label(latestLanguage),
+                        spent = monthSpent,
+                        budget = catBudget,
+                        thresholdPercent = 80,
+                        yearMonth = yearMonth,
+                        categoryId = targetCat.id,
+                        language = latestLanguage,
+                      )
+                    }
+                  }
+                }
+              }
             }
           }
         }
@@ -738,15 +1086,22 @@ class ExpenseTrackerViewModel(
         }
       }
       if (saveResult.isSuccess) {
-        val formattedAmt = BengaliFormatters.formatTaka(amount, language = latestLanguage)
-        _snackbarMessages.tryEmit(
-          if (latestLanguage == AppLanguage.ENGLISH) {
-            if (editingId == null) "Expense saved ($formattedAmt)" else "Expense updated"
-          } else {
-            if (editingId == null) "নতুন খরচ সংরক্ষিত হয়েছে ($formattedAmt)"
-            else "খরচ আপডেট করা হয়েছে"
-          }
-        )
+        if (categoryExceededSnackbar) {
+          _snackbarMessages.tryEmit(
+            if (latestLanguage == AppLanguage.ENGLISH) "Category budget exceeded"
+            else "এই ক্যাটাগরির বাজেট পার হয়েছে"
+          )
+        } else {
+          val formattedAmt = BengaliFormatters.formatTaka(amount, language = latestLanguage)
+          _snackbarMessages.tryEmit(
+            if (latestLanguage == AppLanguage.ENGLISH) {
+              if (editingId == null) "Expense saved ($formattedAmt)" else "Expense updated"
+            } else {
+              if (editingId == null) "নতুন খরচ সংরক্ষিত হয়েছে ($formattedAmt)"
+              else "খরচ আপডেট করা হয়েছে"
+            }
+          )
+        }
       } else {
         _snackbarMessages.tryEmit(
           if (latestLanguage == AppLanguage.ENGLISH) "Something went wrong. Please try again."
@@ -755,6 +1110,202 @@ class ExpenseTrackerViewModel(
       }
     }
   }
+
+  // ==================== Income Actions ====================
+
+  fun saveIncomeDraft(editingIncomeId: Long?, draft: IncomeDraft) {
+    if (editingIncomeId == null) {
+      val sanitized = draft.takeIf { it.hasAnyUserData() }
+      newIncomeDraftOverrideFlow.value = IncomeDraftOverrideSlot.Value(sanitized)
+      viewModelScope.launch(NonCancellable) {
+        preferencesRepository.saveIncomeDraft(sanitized)
+      }
+    } else {
+      editIncomeDraftsOverrideFlow.value = editIncomeDraftsOverrideFlow.value + (editingIncomeId to draft)
+      viewModelScope.launch(NonCancellable) {
+        preferencesRepository.saveEditIncomeDraft(editingIncomeId, draft)
+      }
+    }
+  }
+
+  fun clearIncomeDraft(editingIncomeId: Long?) {
+    if (editingIncomeId == null) {
+      newIncomeDraftOverrideFlow.value = IncomeDraftOverrideSlot.Value(null)
+      viewModelScope.launch(NonCancellable) {
+        preferencesRepository.clearIncomeDraft()
+      }
+    } else {
+      editIncomeDraftsOverrideFlow.value = editIncomeDraftsOverrideFlow.value + (editingIncomeId to null)
+      viewModelScope.launch(NonCancellable) {
+        preferencesRepository.clearEditIncomeDraft(editingIncomeId)
+      }
+    }
+  }
+
+  fun saveIncome(
+    editingId: Long?,
+    amount: Double,
+    sourceName: String,
+    categoryKey: String,
+    note: String,
+    dateIso: String,
+  ) {
+    if (!amount.isFinite() || amount <= 0.0) return
+    if (editingId == null) {
+      newIncomeDraftOverrideFlow.value = IncomeDraftOverrideSlot.Value(null)
+    } else {
+      editIncomeDraftsOverrideFlow.value = editIncomeDraftsOverrideFlow.value + (editingId to null)
+    }
+    val yearMonth = BengaliFormatters.yearMonthFromDate(dateIso)
+    val resolvedCategory =
+      CategoryCatalog.resolveForIncome(0L, categoryKey, latestResolvedIncomeCategories)
+    val entity =
+      IncomeEntity(
+        id = editingId ?: 0L,
+        amount = amount,
+        sourceName = sourceName.trim(),
+        category = resolvedCategory.key,
+        categoryId = resolvedCategory.id,
+        note = note.trim(),
+        dateIso = dateIso,
+        yearMonth = yearMonth,
+        createdAt = System.currentTimeMillis(),
+      )
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) {
+        repository.saveIncome(entity)
+        if (editingId == null) {
+          preferencesRepository.clearIncomeDraft()
+        } else {
+          preferencesRepository.clearEditIncomeDraft(editingId)
+        }
+      }
+      if (editingId == null && yearMonth != selectedYearMonthFlow.value) {
+        selectedYearMonthFlow.value = yearMonth
+      }
+      val formattedAmt = BengaliFormatters.formatTaka(amount, language = latestLanguage)
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) {
+          if (editingId == null) "Income saved ($formattedAmt)" else "Income updated"
+        } else {
+          if (editingId == null) "আয় সংরক্ষিত হয়েছে ($formattedAmt)" else "আয় আপডেট করা হয়েছে"
+        }
+      )
+    }
+  }
+
+  fun deleteIncome(income: IncomeEntity) {
+    editIncomeDraftsOverrideFlow.value = editIncomeDraftsOverrideFlow.value + (income.id to null)
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) {
+        repository.deleteIncome(income)
+        preferencesRepository.clearEditIncomeDraft(income.id)
+      }
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "Income deleted"
+        else "আয়ের এন্ট্রি মুছে ফেলা হয়েছে"
+      )
+    }
+  }
+
+  // ==================== Recurring Rules Actions ====================
+
+  fun saveRecurringRule(
+    editingId: Long?,
+    itemName: String,
+    amount: Double,
+    categoryKey: String,
+    place: String,
+    isNeeded: Boolean,
+    frequency: RecurringFrequency,
+    weekday: Int,
+    dayOfMonth: Int,
+    monthOfYear: Int,
+    startDateIso: String,
+    endDateIso: String?,
+    remindDaysBefore: Int,
+    isPaused: Boolean = false,
+  ) {
+    if (itemName.isBlank() || !amount.isFinite() || amount <= 0.0) return
+    val resolvedCategory = CategoryCatalog.resolveForExpense(0L, categoryKey, latestResolvedCategories)
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) {
+        val existing = editingId?.let { repository.getRecurringRuleById(it) }
+        val cleanEnd = endDateIso?.trim()?.takeIf { it.length == 10 }
+        val rule =
+          RecurringRuleEntity(
+            id = existing?.id ?: 0L,
+            itemName = itemName.trim(),
+            amount = amount,
+            category = resolvedCategory.key,
+            categoryId = resolvedCategory.id,
+            place = place.trim(),
+            isNeeded = isNeeded,
+            frequency = frequency.key,
+            weekday = weekday,
+            dayOfMonth = dayOfMonth.coerceIn(1, 31),
+            monthOfYear = monthOfYear.coerceIn(1, 12),
+            startDateIso = startDateIso,
+            endDateIso = cleanEnd,
+            remindDaysBefore = remindDaysBefore,
+            isPaused = isPaused,
+            lastProcessedDateIso = existing?.lastProcessedDateIso,
+            lastRemindedDueDateIso = existing?.lastRemindedDueDateIso,
+            createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+          )
+        repository.saveRecurringRule(rule)
+        appContext?.let { ctx ->
+          RecurringExpenseScheduler.ensureDailyScheduled(ctx)
+          if (!isPaused) {
+            RecurringExecutionCoordinator.processDueRulesAndReminders(ctx)
+          }
+        }
+      }
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) {
+          if (editingId == null) "Recurring rule saved" else "Recurring rule updated"
+        } else {
+          if (editingId == null) "পুনরাবৃত্ত নিয়ম সেভ হয়েছে" else "পুনরাবৃত্ত নিয়ম আপডেট হয়েছে"
+        }
+      )
+    }
+  }
+
+  fun toggleRecurringRulePaused(ruleId: Long, isPaused: Boolean) {
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) {
+        repository.setRecurringRulePaused(ruleId, isPaused)
+        if (!isPaused) {
+          appContext?.let { ctx ->
+            RecurringExecutionCoordinator.processDueRulesAndReminders(ctx)
+          }
+        }
+      }
+    }
+  }
+
+  fun deleteRecurringRule(ruleId: Long, deletePastAutoCreatedEntries: Boolean) {
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) {
+        repository.deleteRecurringRule(ruleId, deletePastAutoCreatedEntries)
+      }
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "Recurring rule deleted"
+        else "পুনরাবৃত্ত নিয়ম মুছে ফেলা হয়েছে"
+      )
+    }
+  }
+
+  fun processRecurringExpensesCatchUp() {
+    val ctx = appContext ?: return
+    viewModelScope.launch(Dispatchers.IO + safeExceptionHandler) {
+      RecurringExpenseScheduler.ensureDailyScheduled(ctx)
+      RecurringExecutionCoordinator.processDueRulesAndReminders(ctx)
+    }
+  }
+
+  suspend fun findExpenseById(expenseId: Long): ExpenseEntity? =
+    withContext(Dispatchers.IO) { repository.getExpenseById(expenseId) }
 
   fun deleteExpense(expense: ExpenseEntity) {
     editDraftsOverrideFlow.value = editDraftsOverrideFlow.value + (expense.id to null)
@@ -979,8 +1530,12 @@ class ExpenseTrackerViewModel(
         withContext(Dispatchers.IO) {
           runCatching {
             val expenses = repository.getAllExpensesSnapshot()
-            val customCats = preferencesRepository.customCategories.first()
-            val csv = CsvExporter.exportExpensesToCsv(expenses, latestLanguage, customCats)
+            val incomes = repository.getAllIncomesSnapshot()
+            val dbCategories = repository.getAllCategoriesSnapshot()
+            val categories =
+              if (dbCategories.isEmpty()) latestResolvedCategories + latestResolvedIncomeCategories
+              else dbCategories.map(CategoryCatalog::fromEntity)
+            val csv = CsvExporter.exportExpensesToCsv(expenses, latestLanguage, categories, incomes)
             contentResolver.openOutputStream(uri)?.use { out ->
               out.write(csv.toByteArray(Charsets.UTF_8))
               out.flush()
@@ -1005,6 +1560,8 @@ class ExpenseTrackerViewModel(
   fun deleteAllData(activityContext: Context? = null) {
     newDraftOverrideFlow.value = DraftOverrideSlot.Value(null)
     editDraftsOverrideFlow.value = emptyMap()
+    newIncomeDraftOverrideFlow.value = IncomeDraftOverrideSlot.Value(null)
+    editIncomeDraftsOverrideFlow.value = emptyMap()
     viewModelScope.launch(safeExceptionHandler) {
       if (activityContext != null) {
         runCatching { driveManager?.signOutGoogle(activityContext) }
@@ -1023,6 +1580,8 @@ class ExpenseTrackerViewModel(
       optimisticExpenseFlow.value = OptimisticExpenseState()
       newDraftOverrideFlow.value = null
       editDraftsOverrideFlow.value = emptyMap()
+      newIncomeDraftOverrideFlow.value = null
+      editIncomeDraftsOverrideFlow.value = emptyMap()
       searchQueryFlow.value = ""
       selectedCategoryFilterFlow.value = null
       homeShowAllMonthFlow.value = false
@@ -1046,6 +1605,24 @@ class ExpenseTrackerViewModel(
       buildMap {
         putAll(persistedEdits)
         editDraftsOverrideFlow.value.forEach { (id, overrideDraft) ->
+          if (overrideDraft == null) remove(id) else put(id, overrideDraft)
+        }
+      }
+    return newDraft to editDrafts
+  }
+
+  private suspend fun currentIncomeDraftsForBackup(): Pair<IncomeDraft?, Map<Long, IncomeDraft>> {
+    val persistedNew = preferencesRepository.incomeDraft.first()
+    val persistedEdits = preferencesRepository.incomeEditDrafts.first()
+    val newDraft =
+      when (val slot = newIncomeDraftOverrideFlow.value) {
+        is IncomeDraftOverrideSlot.Value -> slot.draft
+        null -> persistedNew
+      }?.takeIf { it.hasAnyUserData() }
+    val editDrafts =
+      buildMap {
+        putAll(persistedEdits)
+        editIncomeDraftsOverrideFlow.value.forEach { (id, overrideDraft) ->
           if (overrideDraft == null) remove(id) else put(id, overrideDraft)
         }
       }
@@ -1097,6 +1674,7 @@ class ExpenseTrackerViewModel(
           val profileData = buildCurrentBackupProfileData()
           val customCats = preferencesRepository.customCategories.first()
           val (newDraft, editDrafts) = currentDraftsForBackup()
+          val (newIncomeDraft, editIncomeDrafts) = currentIncomeDraftsForBackup()
           val json =
             withContext(Dispatchers.IO) {
               repository.exportBackupJson(
@@ -1105,6 +1683,8 @@ class ExpenseTrackerViewModel(
                 customCats,
                 newDraft,
                 editDrafts,
+                newIncomeDraft,
+                editIncomeDrafts,
               )
             }
           manager.uploadBackupToAppDataFolder(token, json).getOrThrow()
@@ -1314,6 +1894,7 @@ class ExpenseTrackerViewModel(
         val profileData = buildCurrentBackupProfileData()
         val customCats = preferencesRepository.customCategories.first()
         val (newDraft, editDrafts) = currentDraftsForBackup()
+        val (newIncomeDraft, editIncomeDrafts) = currentIncomeDraftsForBackup()
         val json =
           withContext(Dispatchers.IO) {
             repository.exportBackupJson(
@@ -1322,6 +1903,8 @@ class ExpenseTrackerViewModel(
               customCats,
               newDraft,
               editDrafts,
+              newIncomeDraft,
+              editIncomeDrafts,
             )
           }
         manager.uploadBackupToAppDataFolder(token, json).getOrThrow()
@@ -1381,6 +1964,7 @@ class ExpenseTrackerViewModel(
             val profileData = buildCurrentBackupProfileData()
             val customCats = preferencesRepository.customCategories.first()
             val (newDraft, editDrafts) = currentDraftsForBackup()
+            val (newIncomeDraft, editIncomeDrafts) = currentIncomeDraftsForBackup()
             val json =
               repository.exportBackupJson(
                 today,
@@ -1388,6 +1972,8 @@ class ExpenseTrackerViewModel(
                 customCats,
                 newDraft,
                 editDrafts,
+                newIncomeDraft,
+                editIncomeDrafts,
               )
             contentResolver.openOutputStream(uri)?.use { out ->
               out.write(json.toByteArray(Charsets.UTF_8))
@@ -1442,9 +2028,14 @@ class ExpenseTrackerViewModel(
       preferencesRepository.replaceDraftsFromBackup(
         payload.expenseDraft,
         payload.expenseEditDrafts,
+        payload.incomeDraft,
+        payload.incomeEditDrafts,
       )
       newDraftOverrideFlow.value = DraftOverrideSlot.Value(payload.expenseDraft?.takeIf { it.hasAnyUserData() })
       editDraftsOverrideFlow.value = payload.expenseEditDrafts
+      newIncomeDraftOverrideFlow.value =
+        IncomeDraftOverrideSlot.Value(payload.incomeDraft?.takeIf { it.hasAnyUserData() })
+      editIncomeDraftsOverrideFlow.value = payload.incomeEditDrafts
       payload.profile?.let { profileData ->
         val restoredAvatarPath =
           appContext?.let { ctx ->
@@ -1472,7 +2063,7 @@ class ExpenseTrackerViewModel(
   private fun matchesSearchQuery(
     expense: ExpenseEntity,
     rawQuery: String,
-    customCategories: List<CustomCategoryConfig>,
+    categories: List<CategoryItem>,
   ): Boolean {
     if (rawQuery.isBlank()) return true
     val q = rawQuery.trim().lowercase()
@@ -1480,7 +2071,7 @@ class ExpenseTrackerViewModel(
     val amountStr =
       if (expense.amount % 1.0 == 0.0) expense.amount.toLong().toString()
       else expense.amount.toString()
-    val resolvedCat = CategoryCatalog.resolve(expense.category, customCategories)
+    val resolvedCat = CategoryCatalog.resolveForExpense(expense.categoryId, expense.category, categories)
     return expense.itemName.lowercase().contains(q) ||
       expense.place.lowercase().contains(q) ||
       expense.note.lowercase().contains(q) ||
@@ -1536,13 +2127,31 @@ class ExpenseTrackerViewModel(
     shoppingItems: List<ShoppingItemEntity>,
     recentPlaces: List<String>,
     recentItemNames: List<String>,
+    categoryEntities: List<CategoryEntity>,
     backupSlice: BackupSlice,
     securitySlice: SecuritySlice,
     todoSlice: TodoAndOptimisticSlice,
     draftSlice: DraftSlice,
+    incomeAndRecurringSlice: IncomeAndRecurringSlice,
   ): ExpenseTrackerUiState {
     val customCats = securitySlice.customCategories
-    val resolvedCategories = CategoryCatalog.resolveAll(customCats)
+    val expenseCategoryEntities = categoryEntities.filter { !it.isIncome }
+    val incomeCategoryEntities = categoryEntities.filter { it.isIncome }
+    val resolvedCategories =
+      if (expenseCategoryEntities.isNotEmpty()) {
+        expenseCategoryEntities.map(CategoryCatalog::fromEntity)
+      } else {
+        CategoryCatalog.resolveAll(customCats)
+      }
+    val resolvedIncomeCategories =
+      if (incomeCategoryEntities.isNotEmpty()) {
+        incomeCategoryEntities.map(CategoryCatalog::fromEntity)
+      } else {
+        CategoryCatalog.defaultIncomeEntities().map(CategoryCatalog::fromEntity)
+      }
+    latestResolvedCategories = resolvedCategories
+    latestResolvedIncomeCategories = resolvedIncomeCategories
+
     val optimistic = todoSlice.optimisticExpenses
     val effectiveTodayExpenses =
       applyOptimisticExpenses(todayExpenses, optimistic) { it.dateIso == filter.todayIso }
@@ -1550,6 +2159,28 @@ class ExpenseTrackerViewModel(
       applyOptimisticExpenses(monthlyExpenses, optimistic) { it.yearMonth == filter.selectedYearMonth }
     val effectiveAllExpenses =
       applyOptimisticExpenses(backupSlice.allExpenses, optimistic) { true }
+
+    val categoryCounts = mutableMapOf<Long, Int>()
+    effectiveAllExpenses.forEach { exp ->
+      val catId = CategoryCatalog.resolveForExpense(exp.categoryId, exp.category, resolvedCategories).id
+      categoryCounts[catId] = (categoryCounts[catId] ?: 0) + 1
+    }
+    val visibleCategories = resolvedCategories.filter { !it.isHidden }
+    val entryCategories =
+      visibleCategories.sortedWith(
+        compareByDescending<CategoryItem> { categoryCounts[it.id] ?: 0 }.thenBy { it.sortOrder }
+      )
+
+    val incomeCategoryCounts = mutableMapOf<Long, Int>()
+    incomeAndRecurringSlice.allIncomes.forEach { inc ->
+      val catId = CategoryCatalog.resolveForIncome(inc.categoryId, inc.category, resolvedIncomeCategories).id
+      incomeCategoryCounts[catId] = (incomeCategoryCounts[catId] ?: 0) + 1
+    }
+    val visibleIncomeCategories = resolvedIncomeCategories.filter { !it.isHidden }
+    val entryIncomeCategories =
+      visibleIncomeCategories.sortedWith(
+        compareByDescending<CategoryItem> { incomeCategoryCounts[it.id] ?: 0 }.thenBy { it.sortOrder }
+      )
 
     val todayTotal = effectiveTodayExpenses.sumOf { it.amount }
     val todayNeeded = effectiveTodayExpenses.filter { it.isNeeded }.sumOf { it.amount }
@@ -1559,7 +2190,9 @@ class ExpenseTrackerViewModel(
       if (filter.searchQuery.isBlank()) {
         effectiveTodayExpenses
       } else {
-        effectiveTodayExpenses.filter { matchesSearchQuery(it, filter.searchQuery, customCats) }
+        effectiveTodayExpenses.filter {
+          matchesSearchQuery(it, filter.searchQuery, resolvedCategories)
+        }
       }
     val filteredTodayTotal = filteredToday.sumOf { it.amount }
 
@@ -1567,8 +2200,9 @@ class ExpenseTrackerViewModel(
       effectiveMonthlyExpenses.filter { exp ->
         val matchesCategory =
           filter.categoryFilterKey == null ||
-            CategoryCatalog.resolve(exp.category, customCats).key == filter.categoryFilterKey
-        val matchesSearch = matchesSearchQuery(exp, filter.searchQuery, customCats)
+            CategoryCatalog.resolveForExpense(exp.categoryId, exp.category, resolvedCategories).key ==
+              filter.categoryFilterKey
+        val matchesSearch = matchesSearchQuery(exp, filter.searchQuery, resolvedCategories)
         matchesCategory && matchesSearch
       }
     val filteredMonthlyTotal = filteredMonthly.sumOf { it.amount }
@@ -1603,7 +2237,7 @@ class ExpenseTrackerViewModel(
     val categorySummaries =
       if (monthlyTotal > 0.0) {
         effectiveMonthlyExpenses
-          .groupBy { CategoryCatalog.resolve(it.category, customCats) }
+          .groupBy { CategoryCatalog.resolveForExpense(it.categoryId, it.category, resolvedCategories) }
           .map { (catItem, list) ->
             val sum = list.sumOf { it.amount }
             CategorySummary(
@@ -1642,7 +2276,7 @@ class ExpenseTrackerViewModel(
     val pieCategorySummaries =
       if (pieTotal > 0.0) {
         pieExpenses
-          .groupBy { CategoryCatalog.resolve(it.category, customCats) }
+          .groupBy { CategoryCatalog.resolveForExpense(it.categoryId, it.category, resolvedCategories) }
           .map { (catItem, list) ->
             val sum = list.sumOf { it.amount }
             CategorySummary(
@@ -1690,7 +2324,7 @@ class ExpenseTrackerViewModel(
             )
           }
           .sortedByDescending { it.total }
-          .take(7)
+          .take(10)
       } else {
         emptyList()
       }
@@ -1713,7 +2347,7 @@ class ExpenseTrackerViewModel(
             )
           }
           .sortedByDescending { it.total }
-          .take(7)
+          .take(10)
       } else {
         emptyList()
       }
@@ -1747,12 +2381,14 @@ class ExpenseTrackerViewModel(
         .asSequence()
         .filter { it.itemName.isNotBlank() }
         .distinctBy {
-          CategoryCatalog.resolve(it.category, customCats).key to it.itemName.trim().lowercase()
+          CategoryCatalog.resolveForExpense(it.categoryId, it.category, resolvedCategories).key to
+            it.itemName.trim().lowercase()
         }
         .map { exp ->
           ExpenseSuggestion(
             name = exp.itemName.trim(),
-            categoryKey = CategoryCatalog.resolve(exp.category, customCats).key,
+            categoryKey =
+              CategoryCatalog.resolveForExpense(exp.categoryId, exp.category, resolvedCategories).key,
             place = exp.place.trim(),
             isNeeded = exp.isNeeded,
           )
@@ -1767,11 +2403,63 @@ class ExpenseTrackerViewModel(
         currentTimeHm = dhakaTimeHm,
       )
 
+    val monthlyIncomes =
+      incomeAndRecurringSlice.allIncomes.filter { it.yearMonth == filter.selectedYearMonth }
+    val monthlyIncomeTotal = monthlyIncomes.sumOf { it.amount }
+    val monthlySavings = monthlyIncomeTotal - monthlyTotal
+    val monthlySavingsPercent =
+      if (monthlyIncomeTotal > 0.0) {
+        ((monthlySavings / monthlyIncomeTotal) * 100.0).toFloat()
+      } else {
+        0f
+      }
+
+    val sixMonthPoints =
+      (5 downTo 0).map { backOffset ->
+        val ym = BengaliFormatters.shiftYearMonth(filter.selectedYearMonth, -backOffset)
+        val incSum =
+          incomeAndRecurringSlice.allIncomes.filter { it.yearMonth == ym }.sumOf { it.amount }
+        val expSum =
+          effectiveAllExpenses.filter { it.yearMonth == ym }.sumOf { it.amount }
+        MonthlyIncomeExpensePoint(
+          yearMonth = ym,
+          monthLabel = BengaliFormatters.formatMonthShort(ym, securitySlice.language),
+          income = incSum,
+          expense = expSum,
+        )
+      }
+
+    val spentByCatId = mutableMapOf<Long, Double>()
+    effectiveMonthlyExpenses.forEach { exp ->
+      val catId = CategoryCatalog.resolveForExpense(exp.categoryId, exp.category, resolvedCategories).id
+      spentByCatId[catId] = (spentByCatId[catId] ?: 0.0) + exp.amount
+    }
+    val categoryBudgetProgressList =
+      resolvedCategories
+        .filter { cat -> (cat.monthlyBudget ?: 0.0) > 0.0 || (spentByCatId[cat.id] ?: 0.0) > 0.0 }
+        .map { cat ->
+          val spent = spentByCatId[cat.id] ?: 0.0
+          val b = cat.monthlyBudget ?: 0.0
+          CategoryBudgetProgressItem(
+            categoryItem = cat,
+            spent = spent,
+            budget = b,
+            ratio = if (b > 0.0) safeRatio(spent, b) else 0f,
+          )
+        }
+        .sortedWith(
+          compareByDescending<CategoryBudgetProgressItem> { it.budget > 0.0 }
+            .thenByDescending { it.spent }
+        )
+
     return ExpenseTrackerUiState(
       todayIso = filter.todayIso,
       selectedYearMonth = filter.selectedYearMonth,
       homeShowAllMonth = filter.homeShowAllMonth,
       categories = resolvedCategories,
+      visibleCategories = visibleCategories,
+      entryCategories = entryCategories,
+      categoryExpenseCounts = categoryCounts,
       customCategoryConfigs = customCats,
       selectedCategoryFilterKey = filter.categoryFilterKey,
       searchQuery = filter.searchQuery,
@@ -1834,7 +2522,201 @@ class ExpenseTrackerViewModel(
       hasAskedNotificationPermission = securitySlice.hasAskedNotificationPermission,
       newExpenseDraft = draftSlice.newExpenseDraft,
       editExpenseDrafts = draftSlice.editExpenseDrafts,
+      incomeCategories = resolvedIncomeCategories,
+      visibleIncomeCategories = visibleIncomeCategories,
+      entryIncomeCategories = entryIncomeCategories,
+      categoryIncomeCounts = incomeCategoryCounts,
+      monthlyIncomes = monthlyIncomes,
+      monthlyIncomeTotal = monthlyIncomeTotal,
+      monthlySavings = monthlySavings,
+      monthlySavingsPercent = monthlySavingsPercent,
+      sixMonthIncomeExpensePoints = sixMonthPoints,
+      categoryBudgetProgressList = categoryBudgetProgressList,
+      recurringRules = incomeAndRecurringSlice.recurringRules,
+      categoryBudgetAlertsEnabled = incomeAndRecurringSlice.categoryBudgetAlertsEnabled,
+      totalStoredIncomesCount = incomeAndRecurringSlice.allIncomes.size,
+      totalStoredRecurringRulesCount = incomeAndRecurringSlice.recurringRules.size,
+      newIncomeDraft = incomeAndRecurringSlice.newIncomeDraft,
+      editIncomeDrafts = incomeAndRecurringSlice.editIncomeDrafts,
     )
+  }
+
+  // ==================== Monthly PDF Report ====================
+
+  fun generateMonthlyPdfReport(
+    context: Context,
+    yearMonth: String,
+    includeExpenseList: Boolean,
+  ) {
+    if (_pdfReportState.value is PdfReportUiState.Generating) return
+    _pdfReportState.value = PdfReportUiState.Generating
+    val appCtx = context.applicationContext
+    viewModelScope.launch(safeExceptionHandler) {
+      val lang = latestLanguage
+      val result =
+        withContext(Dispatchers.IO) {
+          runCatching {
+            repository.ensureCategoriesSeeded()
+            val dbCategories = repository.getAllCategoriesSnapshot()
+            val allCats =
+              if (dbCategories.isEmpty()) latestResolvedCategories + latestResolvedIncomeCategories
+              else dbCategories.map(CategoryCatalog::fromEntity)
+            val categories = allCats.filter { !it.isIncome }
+            val incomeCategories = allCats.filter { it.isIncome }
+            val allExpenses = repository.getAllExpensesSnapshot()
+            val monthExpenses =
+              allExpenses
+                .filter { it.yearMonth == yearMonth }
+                .sortedWith(compareBy<ExpenseEntity> { it.dateIso }.thenBy { it.createdAt })
+            val monthIncomes =
+              repository
+                .getAllIncomesSnapshot()
+                .filter { it.yearMonth == yearMonth }
+                .sortedWith(compareBy<IncomeEntity> { it.dateIso }.thenBy { it.createdAt })
+            val monthlyIncomeTotal = monthIncomes.sumOf { it.amount }
+
+            val monthlyTotal = monthExpenses.sumOf { it.amount }
+            val monthlyNeeded = monthExpenses.filter { it.isNeeded }.sumOf { it.amount }
+            val monthlyUnneeded = monthExpenses.filter { !it.isNeeded }.sumOf { it.amount }
+
+            val profile = preferencesRepository.userProfile.first()
+            val budgets = repository.getAllBudgetsSnapshot()
+            val monthBudget =
+              budgets.firstOrNull { it.yearMonth == yearMonth }
+                ?: profile.defaultMonthlyBudget
+                  ?.takeIf { it > 0.0 }
+                  ?.let { defLimit ->
+                    MonthlyBudgetEntity(
+                      yearMonth = yearMonth,
+                      limitAmount = defLimit,
+                      updatedAt = 0L,
+                    )
+                  }
+
+            val numDays = BengaliFormatters.daysInMonth(yearMonth).coerceAtLeast(1)
+            val dailyAvg = monthlyTotal / numDays.toDouble()
+
+            val catSummaries =
+              if (monthlyTotal > 0.0) {
+                monthExpenses
+                  .groupBy {
+                    CategoryCatalog.resolveForExpense(it.categoryId, it.category, categories)
+                  }
+                  .map { (catItem, list) ->
+                    val sum = list.sumOf { it.amount }
+                    CategorySummary(
+                      categoryItem = catItem,
+                      total = sum,
+                      ratio = safeRatio(sum, monthlyTotal),
+                      count = list.size,
+                    )
+                  }
+                  .sortedByDescending { it.total }
+              } else {
+                emptyList()
+              }
+
+            val topItems =
+              if (monthlyTotal > 0.0) {
+                monthExpenses
+                  .filter { it.itemName.isNotBlank() }
+                  .groupBy { it.itemName.trim().lowercase() }
+                  .map { (_, list) ->
+                    val sum = list.sumOf { it.amount }
+                    ItemPurchaseSummary(
+                      itemName = list.first().itemName.trim(),
+                      total = sum,
+                      ratio = safeRatio(sum, monthlyTotal),
+                      count = list.size,
+                    )
+                  }
+                  .sortedByDescending { it.total }
+                  .take(10)
+              } else {
+                emptyList()
+              }
+
+            val unspecifiedPlaceLabel =
+              if (lang == AppLanguage.ENGLISH) "Unspecified Place" else "অনির্ধারিত জায়গা"
+            val topPlaces =
+              if (monthlyTotal > 0.0) {
+                monthExpenses
+                  .groupBy { it.place.trim().ifEmpty { unspecifiedPlaceLabel } }
+                  .map { (place, list) ->
+                    val sum = list.sumOf { it.amount }
+                    PlaceSummary(
+                      placeName = place,
+                      total = sum,
+                      ratio = safeRatio(sum, monthlyTotal),
+                      count = list.size,
+                    )
+                  }
+                  .sortedByDescending { it.total }
+                  .take(10)
+              } else {
+                emptyList()
+              }
+
+            val totalsByDay =
+              monthExpenses
+                .groupBy { it.dateIso.takeLast(2).toIntOrNull() ?: 1 }
+                .mapValues { (_, list) -> list.sumOf { it.amount } }
+            val dailyPoints =
+              (1..numDays).map { day ->
+                val dayStr = day.toString().padStart(2, '0')
+                DailySpendingPoint(
+                  dayOfMonth = day,
+                  dateIso = "$yearMonth-$dayStr",
+                  total = totalsByDay[day] ?: 0.0,
+                )
+              }
+
+            MonthlyPdfGenerator.generate(
+              context = appCtx,
+              input =
+                MonthlyPdfReportInput(
+                  yearMonth = yearMonth,
+                  profileName = profile.name,
+                  generatedDateIso = BengaliFormatters.currentDateIso(),
+                  language = lang,
+                  monthlyTotal = monthlyTotal,
+                  monthlyNeededTotal = monthlyNeeded,
+                  monthlyUnneededTotal = monthlyUnneeded,
+                  monthlyBudget = monthBudget,
+                  dailyAvg = dailyAvg,
+                  totalEntries = monthExpenses.size,
+                  categories = categories,
+                  categorySummaries = catSummaries,
+                  dailyPoints = dailyPoints,
+                  topItems = topItems,
+                  topPlaces = topPlaces,
+                  expenses = monthExpenses,
+                  includeFullExpenseList = includeExpenseList,
+                  monthlyIncomeTotal = monthlyIncomeTotal,
+                  monthlySavings = monthlyIncomeTotal - monthlyTotal,
+                  incomes = monthIncomes,
+                  incomeCategories = incomeCategories,
+                ),
+            )
+          }
+        }
+      result
+        .onSuccess { pdfResult -> _pdfReportState.value = PdfReportUiState.Ready(pdfResult) }
+        .onFailure { err ->
+          val fallbackErr =
+            if (lang == AppLanguage.ENGLISH) "Could not generate PDF."
+            else "PDF তৈরি করা যায়নি।"
+          _pdfReportState.value = PdfReportUiState.Error(err.message ?: fallbackErr)
+        }
+    }
+  }
+
+  fun resetPdfReportState() {
+    _pdfReportState.value = PdfReportUiState.Idle
+  }
+
+  fun notifySnackbarMessage(message: String) {
+    _snackbarMessages.tryEmit(message)
   }
 
   // ==================== To-do Tasks & Reminders ====================
@@ -2142,8 +3024,31 @@ class ExpenseTrackerViewModel(
     val editExpenseDrafts: Map<Long, ExpenseDraft>,
   )
 
+  private data class IncomeDraftSlice(
+    val newIncomeDraft: IncomeDraft?,
+    val editIncomeDrafts: Map<Long, IncomeDraft>,
+  )
+
+  private data class IncomeAndRecurringSlice(
+    val allIncomes: List<IncomeEntity>,
+    val recurringRules: List<RecurringRuleEntity>,
+    val categoryBudgetAlertsEnabled: Boolean,
+    val newIncomeDraft: IncomeDraft?,
+    val editIncomeDrafts: Map<Long, IncomeDraft>,
+  )
+
+  private data class SuggestionsAndCategoriesSlice(
+    val recentPlaces: List<String>,
+    val recentItemNames: List<String>,
+    val categories: List<CategoryEntity>,
+  )
+
   private sealed interface DraftOverrideSlot {
     data class Value(val draft: ExpenseDraft?) : DraftOverrideSlot
+  }
+
+  private sealed interface IncomeDraftOverrideSlot {
+    data class Value(val draft: IncomeDraft?) : IncomeDraftOverrideSlot
   }
 
   class Factory(

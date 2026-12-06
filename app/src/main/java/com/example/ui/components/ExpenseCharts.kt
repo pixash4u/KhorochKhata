@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -72,9 +74,11 @@ import com.example.data.MonthlyBudgetEntity
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalSemanticColors
+import com.example.ui.viewmodel.CategoryBudgetProgressItem
 import com.example.ui.viewmodel.CategorySummary
 import com.example.ui.viewmodel.DailySpendingPoint
 import com.example.ui.viewmodel.ItemPurchaseSummary
+import com.example.ui.viewmodel.MonthlyIncomeExpensePoint
 import com.example.ui.viewmodel.PieChartDateRange
 import com.example.ui.viewmodel.PlaceSummary
 import com.example.util.BengaliFormatters
@@ -1131,6 +1135,344 @@ fun DailySpendingBarChartCard(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun SixMonthIncomeExpenseChartCard(
+  points: List<MonthlyIncomeExpensePoint>,
+  modifier: Modifier = Modifier,
+) {
+  val strings = LocalAppStrings.current
+  val lang = LocalAppLanguage.current
+  val semantic = LocalSemanticColors.current
+
+  val maxAmount =
+    remember(points) { points.maxOfOrNull { maxOf(it.income, it.expense) } ?: 0.0 }
+  var selectedIndex by remember(points) {
+    mutableIntStateOf(
+      points.indexOfLast { it.income > 0.0 || it.expense > 0.0 }.takeIf { it >= 0 }
+        ?: (points.lastIndex.coerceAtLeast(0))
+    )
+  }
+
+  Card(
+    modifier = modifier.fillMaxWidth().testTag("six_month_income_expense_card"),
+    shape = RoundedCornerShape(20.dp),
+    colors =
+      CardDefaults.cardColors(
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+      ),
+    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+  ) {
+    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = strings.sixMonthIncomeExpenseTitle,
+          style = MaterialTheme.typography.titleMedium,
+          color = MaterialTheme.colorScheme.onSurface,
+          modifier = Modifier.weight(1f),
+        )
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          ChartLegendDot(
+            label = strings.incomeLegendLabel,
+            color = semantic.neededContent,
+          )
+          ChartLegendDot(
+            label = strings.expenseLegendLabel,
+            color = semantic.unneededContent,
+          )
+        }
+      }
+
+      Spacer(modifier = Modifier.height(10.dp))
+
+      val selected = points.getOrNull(selectedIndex)
+      if (selected != null) {
+        Surface(
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          shape = RoundedCornerShape(10.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = BengaliFormatters.formatBengaliMonthYear(selected.yearMonth, lang),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+              Text(
+                text =
+                  "${strings.incomeLegendLabel}: ${BengaliFormatters.formatTaka(selected.income, language = lang)}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = semantic.neededContent,
+              )
+              Text(
+                text =
+                  "${strings.expenseLegendLabel}: ${BengaliFormatters.formatTaka(selected.expense, language = lang)}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = semantic.unneededContent,
+              )
+            }
+          }
+        }
+      }
+
+      Spacer(modifier = Modifier.height(12.dp))
+
+      if (points.isEmpty()) {
+        Text(
+          text = strings.noChartData,
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      } else {
+        val incomeColor = semantic.neededContent
+        val expenseColor = semantic.unneededContent
+        val emptyTrackColor = MaterialTheme.colorScheme.surfaceVariant
+        val highlightBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+
+        Box(
+          modifier =
+            Modifier.fillMaxWidth()
+              .height(160.dp)
+              .pointerInput(points) {
+                detectTapGestures { offset ->
+                  val count = points.size
+                  if (count > 0 && size.width > 0) {
+                    val slotW = size.width.toFloat() / count
+                    selectedIndex = (offset.x / slotW).toInt().coerceIn(0, count - 1)
+                  }
+                }
+              }
+        ) {
+          Canvas(modifier = Modifier.fillMaxSize()) {
+            val count = points.size
+            if (count == 0) return@Canvas
+            val slotW = size.width / count
+            val barW = (slotW * 0.28f).coerceIn(6.dp.toPx(), 18.dp.toPx())
+            val gap = (barW * 0.28f).coerceAtLeast(2.dp.toPx())
+            val chartH = size.height - 6.dp.toPx()
+
+            points.forEachIndexed { idx, pt ->
+              val slotLeft = idx * slotW
+              if (idx == selectedIndex) {
+                drawRoundRect(
+                  color = highlightBg,
+                  topLeft = Offset(slotLeft + 2.dp.toPx(), 0f),
+                  size = Size((slotW - 4.dp.toPx()).coerceAtLeast(1f), size.height),
+                  cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
+                )
+              }
+
+              val totalPairWidth = barW * 2f + gap
+              val pairLeft = slotLeft + (slotW - totalPairWidth) / 2f
+
+              val incomeRatio =
+                if (maxAmount > 0.0) (pt.income / maxAmount).toFloat().coerceIn(0f, 1f) else 0f
+              val expenseRatio =
+                if (maxAmount > 0.0) (pt.expense / maxAmount).toFloat().coerceIn(0f, 1f) else 0f
+
+              val incH =
+                if (pt.income > 0.0) (incomeRatio * chartH).coerceAtLeast(6.dp.toPx())
+                else 3.dp.toPx()
+              val expH =
+                if (pt.expense > 0.0) (expenseRatio * chartH).coerceAtLeast(6.dp.toPx())
+                else 3.dp.toPx()
+
+              drawRoundRect(
+                color = if (pt.income > 0.0) incomeColor else emptyTrackColor,
+                topLeft = Offset(pairLeft, size.height - incH),
+                size = Size(barW, incH),
+                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+              )
+              drawRoundRect(
+                color = if (pt.expense > 0.0) expenseColor else emptyTrackColor,
+                topLeft = Offset(pairLeft + barW + gap, size.height - expH),
+                size = Size(barW, expH),
+                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+              )
+            }
+          }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(modifier = Modifier.fillMaxWidth()) {
+          points.forEachIndexed { idx, pt ->
+            Text(
+              text = pt.monthLabel,
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = if (idx == selectedIndex) FontWeight.Bold else FontWeight.Normal,
+              color =
+                if (idx == selectedIndex) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+              textAlign = TextAlign.Center,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ChartLegendDot(
+  label: String,
+  color: Color,
+) {
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(color))
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+  }
+}
+
+@Composable
+fun CategoryBudgetProgressCard(
+  items: List<CategoryBudgetProgressItem>,
+  onCategoryClick: (CategoryBudgetProgressItem) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val strings = LocalAppStrings.current
+  val lang = LocalAppLanguage.current
+  val semantic = LocalSemanticColors.current
+
+  Card(
+    modifier = modifier.fillMaxWidth().testTag("category_budget_progress_card"),
+    shape = RoundedCornerShape(20.dp),
+    colors =
+      CardDefaults.cardColors(
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+      ),
+    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Text(
+        text = strings.categoryBudgetProgressTitle,
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+
+      items.forEach { item ->
+        val cat = item.categoryItem
+        val hasBudget = item.budget > 0.0
+        val barColor =
+          when {
+            item.ratio > 1.0f -> semantic.unneededContent
+            item.ratio >= 0.8f -> semantic.warningContent
+            else -> semantic.neededContent
+          }
+        Column(
+          modifier =
+            Modifier.fillMaxWidth()
+              .clip(RoundedCornerShape(12.dp))
+              .clickable { onCategoryClick(item) }
+              .minimumInteractiveComponentSize()
+              .padding(horizontal = 6.dp, vertical = 8.dp)
+              .testTag("category_budget_item_${cat.id}"),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Box(
+              modifier =
+                Modifier.size(30.dp)
+                  .clip(RoundedCornerShape(8.dp))
+                  .background(cat.accentColor.copy(alpha = 0.14f)),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = cat.icon,
+                contentDescription = cat.label(lang),
+                tint = cat.accentColor,
+                modifier = Modifier.size(16.dp),
+              )
+            }
+            Text(
+              text = cat.label(lang),
+              style = MaterialTheme.typography.bodyMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
+            )
+            if (hasBudget) {
+              Text(
+                text =
+                  "${BengaliFormatters.formatTaka(item.spent, language = lang)} / ${BengaliFormatters.formatTaka(item.budget, language = lang)}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Surface(
+                color = barColor.copy(alpha = 0.14f),
+                shape = CircleShape,
+              ) {
+                Text(
+                  text = BengaliFormatters.formatPercentBengali(item.ratio, lang),
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = barColor,
+                  modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                )
+              }
+            } else {
+              Text(
+                text =
+                  if (item.spent > 0.0) {
+                    "${BengaliFormatters.formatTaka(item.spent, language = lang)} · ${strings.categoryBudgetSetHint}"
+                  } else {
+                    strings.categoryBudgetSetHint
+                  },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Medium,
+              )
+            }
+          }
+
+          if (hasBudget) {
+            LinearProgressIndicator(
+              progress = { item.ratio.coerceIn(0f, 1f) },
+              modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+              color = barColor,
+              trackColor = MaterialTheme.colorScheme.surfaceVariant,
+              strokeCap = StrokeCap.Round,
+            )
+          }
         }
       }
     }

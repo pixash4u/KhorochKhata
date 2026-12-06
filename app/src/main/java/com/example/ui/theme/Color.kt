@@ -2,11 +2,11 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Warm Paper Light Palette (Bangladeshi Ledger Aesthetic)
-val EmeraldPrimaryLight = Color(0xFF0D5C4B)
+// Clean Editorial Light Palette (#F6F4EE, #14211C, #0F5C4A, #5B6660, #E3F1EC)
+val EmeraldPrimaryLight = Color(0xFF0F5C4A)
 val OnEmeraldLight = Color(0xFFFFFFFF)
-val EmeraldContainerLight = Color(0xFFCDEEE3)
-val OnEmeraldContainerLight = Color(0xFF062E25)
+val EmeraldContainerLight = Color(0xFFE3F1EC)
+val OnEmeraldContainerLight = Color(0xFF0A3D31)
 
 val MarigoldSecondaryLight = Color(0xFFB36B00)
 val OnMarigoldLight = Color(0xFFFFFFFF)
@@ -18,18 +18,18 @@ val OnTerracottaLight = Color(0xFFFFFFFF)
 val TerracottaContainerLight = Color(0xFFFFDAD4)
 val OnTerracottaContainerLight = Color(0xFF400E07)
 
-val WarmPaperBgLight = Color(0xFFF7F5EF)
-val WarmPaperSurfaceLight = Color(0xFFFFFDF8)
-val WarmPaperVariantLight = Color(0xFFEAE5D9)
-val OnWarmPaperLight = Color(0xFF1A1D1B)
-val OnWarmPaperVariantLight = Color(0xFF4B524E)
-val OutlineWarmLight = Color(0xFFC8C2B4)
+val WarmPaperBgLight = Color(0xFFF6F4EE)
+val WarmPaperSurfaceLight = Color(0xFFFFFFFF)
+val WarmPaperVariantLight = Color(0xFFEBE8DF)
+val OnWarmPaperLight = Color(0xFF14211C)
+val OnWarmPaperVariantLight = Color(0xFF5B6660)
+val OutlineWarmLight = Color(0xFFD2CEC2)
 
-// Deep Charcoal Emerald Dark Palette
-val EmeraldPrimaryDark = Color(0xFF4CD9B0)
+// High-Contrast Deep Forest Dark Palette
+val EmeraldPrimaryDark = Color(0xFF52D8B2)
 val OnEmeraldDark = Color(0xFF00382B)
-val EmeraldContainerDark = Color(0xFF0B4A3C)
-val OnEmeraldContainerDark = Color(0xFFB2F5DF)
+val EmeraldContainerDark = Color(0xFF12463A)
+val OnEmeraldContainerDark = Color(0xFFD6F5EB)
 
 val MarigoldSecondaryDark = Color(0xFFF6B951)
 val OnMarigoldDark = Color(0xFF422700)
@@ -41,12 +41,12 @@ val OnTerracottaDark = Color(0xFF5B1B12)
 val TerracottaContainerDark = Color(0xFF792B20)
 val OnTerracottaContainerDark = Color(0xFFFFDAD4)
 
-val DeepForestBgDark = Color(0xFF0E1513)
-val DeepForestSurfaceDark = Color(0xFF151F1C)
-val DeepForestVariantDark = Color(0xFF212E2A)
-val OnDeepForestDark = Color(0xFFE7EDE9)
-val OnDeepForestVariantDark = Color(0xFFAAB8B2)
-val OutlineDeepDark = Color(0xFF3B4A44)
+val DeepForestBgDark = Color(0xFF0D1411)
+val DeepForestSurfaceDark = Color(0xFF16211D)
+val DeepForestVariantDark = Color(0xFF22302B)
+val OnDeepForestDark = Color(0xFFEDF2EE)
+val OnDeepForestVariantDark = Color(0xFFA9B7B0)
+val OutlineDeepDark = Color(0xFF394842)
 
 // Semantic Status Colors
 val NeededGreenLight = Color(0xFF15803D)

@@ -17,6 +17,7 @@ import com.example.ui.viewmodel.ExpenseTrackerViewModel
 class MainActivity : FragmentActivity() {
   private val requestedRouteState = mutableStateOf<String?>(null)
   private val requestedTaskIdState = mutableStateOf<Long?>(null)
+  private val requestedEditExpenseIdState = mutableStateOf<Long?>(null)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -24,6 +25,8 @@ class MainActivity : FragmentActivity() {
     requestedRouteState.value = intent?.getStringExtra(EXTRA_OPEN_ROUTE)
     requestedTaskIdState.value =
       intent?.getLongExtra(EXTRA_OPEN_TASK_ID, -1L)?.takeIf { it > 0L }
+    requestedEditExpenseIdState.value =
+      intent?.getLongExtra(EXTRA_OPEN_EDIT_EXPENSE_ID, -1L)?.takeIf { it > 0L }
 
     val database = AppDatabase.getInstance(applicationContext)
     val repository = ExpenseRepository(database)
@@ -47,6 +50,8 @@ class MainActivity : FragmentActivity() {
         onConsumeRequestedRoute = { requestedRouteState.value = null },
         requestedTaskId = requestedTaskIdState.value,
         onConsumeRequestedTaskId = { requestedTaskIdState.value = null },
+        requestedEditExpenseId = requestedEditExpenseIdState.value,
+        onConsumeRequestedEditExpenseId = { requestedEditExpenseIdState.value = null },
       )
     }
   }
@@ -60,10 +65,14 @@ class MainActivity : FragmentActivity() {
     intent.getLongExtra(EXTRA_OPEN_TASK_ID, -1L).takeIf { it > 0L }?.let { taskId ->
       requestedTaskIdState.value = taskId
     }
+    intent.getLongExtra(EXTRA_OPEN_EDIT_EXPENSE_ID, -1L).takeIf { it > 0L }?.let { expId ->
+      requestedEditExpenseIdState.value = expId
+    }
   }
 
   companion object {
     const val EXTRA_OPEN_ROUTE = "open_route"
     const val EXTRA_OPEN_TASK_ID = "open_task_id"
+    const val EXTRA_OPEN_EDIT_EXPENSE_ID = "open_edit_expense_id"
   }
 }
