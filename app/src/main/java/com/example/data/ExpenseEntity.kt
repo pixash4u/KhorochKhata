@@ -65,6 +65,8 @@ object ReceiptPhotoAttachmentCodec {
       Index(value = ["itemName"]),
       Index(value = ["recurringRuleId"]),
       Index(value = ["importBatchId"]),
+      Index(value = ["walletId"]),
+      Index(value = ["isCreditPurchase"]),
     ],
 )
 data class ExpenseEntity(
@@ -84,6 +86,8 @@ data class ExpenseEntity(
   val recurringDueDateIso: String? = null,
   val receiptPhotosJson: String = "",
   val importBatchId: String? = null,
+  val walletId: Long = WalletEntity.DEFAULT_WALLET_ID,
+  val isCreditPurchase: Boolean = false,
 ) {
   val categoryEnum: ExpenseCategory
     get() = ExpenseCategory.fromKey(category)

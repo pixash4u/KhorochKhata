@@ -56,6 +56,16 @@ data class MonthlyPdfReportInput(
   val carryOverAmount: Double = 0.0,
   val fileKeyOverride: String? = null,
   val includeReceiptPhotos: Boolean = false,
+  val periodSavingsGoalDeposited: Double = 0.0,
+  val includeAmarTakaSummary: Boolean = false,
+  val walletBalances: List<WalletBalanceSummary> = emptyList(),
+  val totalWalletBalance: Double = 0.0,
+  val savingsGoalSummaries: List<SavingsGoalSummary> = emptyList(),
+  val debtOverview: DebtOverviewSummary? = null,
+  val creditSpentTotal: Double = 0.0,
+  val cashSpentTotal: Double = 0.0,
+  val shopSummaries: List<ShopSummary> = emptyList(),
+  val totalShopOwed: Double = 0.0,
 )
 
 data class YearlyPdfReportInput(
@@ -312,6 +322,12 @@ object MonthlyPdfGenerator {
             add("Income" to incomeStr)
             add("Total Spent" to totalStr)
             add("Savings" to "$savingsStr ($savingsPctStr)")
+            if (input.periodSavingsGoalDeposited > 0.0) {
+              add(
+                "Saved to Goals" to
+                  BengaliFormatters.formatTaka(input.periodSavingsGoalDeposited, language = lang)
+              )
+            }
             add("Period Budget" to budgetStr)
             if (input.carryOverAmount > 0.0) {
               add("Carry-over" to BengaliFormatters.formatTaka(input.carryOverAmount, language = lang))
@@ -319,10 +335,22 @@ object MonthlyPdfGenerator {
             add("Daily Average" to avgStr)
             add("Total Entries" to entriesStr)
             add("Needed / Not Needed" to "$neededStr / $unneededStr")
+            if (input.creditSpentTotal > 0.0) {
+              add(
+                "Credit / Cash" to
+                  "${BengaliFormatters.formatTaka(input.creditSpentTotal, language = lang)} / ${BengaliFormatters.formatTaka(input.cashSpentTotal, language = lang)}"
+              )
+            }
           } else {
             add("মাসিক আয়" to incomeStr)
             add("মোট খরচ" to totalStr)
             add("সঞ্চয়" to "$savingsStr ($savingsPctStr)")
+            if (input.periodSavingsGoalDeposited > 0.0) {
+              add(
+                "সঞ্চয় লক্ষ্যে জমা" to
+                  BengaliFormatters.formatTaka(input.periodSavingsGoalDeposited, language = lang)
+              )
+            }
             add("মাসিক বাজেট" to budgetStr)
             if (input.carryOverAmount > 0.0) {
               add("আগের মাসের জের" to BengaliFormatters.formatTaka(input.carryOverAmount, language = lang))
@@ -330,6 +358,12 @@ object MonthlyPdfGenerator {
             add("দৈনিক গড়" to avgStr)
             add("মোট এন্ট্রি" to "${entriesStr}টি")
             add("প্রয়োজনীয় / অপ্রয়োজনীয়" to "$neededStr / $unneededStr")
+            if (input.creditSpentTotal > 0.0) {
+              add(
+                "বাকিতে / নগদে" to
+                  "${BengaliFormatters.formatTaka(input.creditSpentTotal, language = lang)} / ${BengaliFormatters.formatTaka(input.cashSpentTotal, language = lang)}"
+              )
+            }
           }
         }
 
@@ -904,6 +938,171 @@ object MonthlyPdfGenerator {
       }
     }
 
+    // 9. Amar Taka Summary (Wallets, Savings Goals, Debts)
+    if (input.includeAmarTakaSummary) {
+      val activeWallets = input.walletBalances.filter { !it.wallet.isArchived }
+      val activeGoals = input.savingsGoalSummaries.filter { !it.goal.isArchived }
+      val debt = input.debtOverview
+      val hasAnyAmarTaka =
+        activeWallets.isNotEmpty() ||
+          activeGoals.isNotEmpty() ||
+          (debt != null && (debt.totalToReceive > 0.0 || debt.totalToPay > 0.0 || debt.personGroups.isNotEmpty()))
+      if (hasAnyAmarTaka) {
+        addDivider()
+        addSectionHeader(
+          if (lang == AppLanguage.ENGLISH) "My Money Summary (Wallets, Savings & Debts)"
+          else "আমার টাকা সারসংক্ষেপ (ওয়ালেট, সঞ্চয় ও ধার-দেনা)"
+        )
+
+        if (activeWallets.isNotEmpty()) {
+          val wPairs =
+            buildList {
+              add(
+                (if (lang == AppLanguage.ENGLISH) "Total Wallet Balance" else "মোট ওয়ালেট ব্যালেন্স") to
+                  BengaliFormatters.formatTaka(input.totalWalletBalance, language = lang)
+              )
+              activeWallets.forEach { wb ->
+                add(
+                  wb.wallet.name to BengaliFormatters.formatTaka(wb.balance, language = lang)
+                )
+              }
+            }
+          val rowH = 19f
+          val boxH = wPairs.size * rowH + 14f
+          ensureSpace(boxH + 8f)
+          val boxTop = currentPage.cursorY
+          currentPage.drawCommands.add { canvas ->
+            val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_BG_WARM }
+            canvas.drawRoundRect(
+              RectF(MARGIN_H, boxTop, PAGE_WIDTH - MARGIN_H, boxTop + boxH),
+              8f,
+              8f,
+              cardPaint,
+            )
+            wPairs.forEachIndexed { idx, (k, v) ->
+              val ry = boxTop + 9f + idx * rowH
+              val kl = buildStaticLayout(k, if (idx == 0) bodyBoldPaint else mutedPaint, 240)
+              val vl =
+                buildStaticLayout(
+                  v,
+                  bodyBoldPaint,
+                  (CONTENT_WIDTH - 260f).toInt(),
+                  Layout.Alignment.ALIGN_OPPOSITE,
+                )
+              drawLayout(canvas, kl, MARGIN_H + 12f, ry)
+              drawLayout(canvas, vl, PAGE_WIDTH - MARGIN_H - 12f - vl.width, ry)
+            }
+          }
+          currentPage.cursorY += boxH + 10f
+        }
+
+        if (activeGoals.isNotEmpty()) {
+          val goalHdr =
+            if (lang == AppLanguage.ENGLISH) "Savings Goals" else "সঞ্চয় লক্ষ্য"
+          ensureSpace(22f)
+          val gy = currentPage.cursorY
+          val gHdrL = buildStaticLayout(goalHdr, bodyBoldPaint, CONTENT_WIDTH.toInt())
+          currentPage.drawCommands.add { canvas -> drawLayout(canvas, gHdrL, MARGIN_H + 2f, gy) }
+          currentPage.cursorY += gHdrL.height + 6f
+
+          activeGoals.forEach { gs ->
+            ensureSpace(22f)
+            val ry = currentPage.cursorY
+            val pct = BengaliFormatters.formatPercentBengali(gs.progressRatio, lang)
+            val savedStr = BengaliFormatters.formatTaka(gs.savedAmount, language = lang)
+            val targetStr = BengaliFormatters.formatTaka(gs.goal.targetAmount, language = lang)
+            val rightTxt = "$savedStr / $targetStr ($pct)"
+            val lL = buildStaticLayout(gs.goal.name, bodyPaint, (CONTENT_WIDTH * 0.45f).toInt())
+            val rL =
+              buildStaticLayout(
+                rightTxt,
+                bodyBoldPaint,
+                (CONTENT_WIDTH * 0.50f).toInt(),
+                Layout.Alignment.ALIGN_OPPOSITE,
+              )
+            currentPage.drawCommands.add { canvas ->
+              drawLayout(canvas, lL, MARGIN_H + 6f, ry)
+              drawLayout(canvas, rL, PAGE_WIDTH - MARGIN_H - 6f - rL.width, ry)
+            }
+            currentPage.cursorY += maxOf(lL.height, rL.height) + 6f
+          }
+          addSpace(6f)
+        }
+
+        if (debt != null && (debt.totalToReceive > 0.0 || debt.totalToPay > 0.0 || debt.personGroups.isNotEmpty())) {
+          val dPairs =
+            listOf(
+              (if (lang == AppLanguage.ENGLISH) "Receivable (পাব)" else "মোট পাব") to
+                BengaliFormatters.formatTaka(debt.totalToReceive, language = lang),
+              (if (lang == AppLanguage.ENGLISH) "Payable (দিতে হবে)" else "মোট দিতে হবে") to
+                BengaliFormatters.formatTaka(debt.totalToPay, language = lang),
+            )
+          val rowH = 19f
+          val boxH = dPairs.size * rowH + 14f
+          ensureSpace(boxH + 8f)
+          val boxTop = currentPage.cursorY
+          currentPage.drawCommands.add { canvas ->
+            val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_LIGHT_GREEN }
+            canvas.drawRoundRect(
+              RectF(MARGIN_H, boxTop, PAGE_WIDTH - MARGIN_H, boxTop + boxH),
+              8f,
+              8f,
+              cardPaint,
+            )
+            dPairs.forEachIndexed { idx, (k, v) ->
+              val ry = boxTop + 9f + idx * rowH
+              val kl = buildStaticLayout(k, bodyBoldPaint, 220)
+              val vl =
+                buildStaticLayout(
+                  v,
+                  bodyBoldPaint,
+                  (CONTENT_WIDTH - 240f).toInt(),
+                  Layout.Alignment.ALIGN_OPPOSITE,
+                )
+              drawLayout(canvas, kl, MARGIN_H + 12f, ry)
+              drawLayout(canvas, vl, PAGE_WIDTH - MARGIN_H - 12f - vl.width, ry)
+            }
+          }
+            currentPage.cursorY += boxH + 10f
+          }
+
+          val owedShops = input.shopSummaries.filter { !it.shop.isArchived && it.owedAmount > 0.001 }
+          if (owedShops.isNotEmpty() || input.totalShopOwed > 0.001) {
+            val shopHdr =
+              if (lang == AppLanguage.ENGLISH) {
+                "Shop Credit Owed (Total ${BengaliFormatters.formatTaka(input.totalShopOwed, language = lang)})"
+              } else {
+                "দোকান বাকি (মোট ${BengaliFormatters.formatTaka(input.totalShopOwed, language = lang)})"
+              }
+            ensureSpace(24f)
+            val sy = currentPage.cursorY
+            val sHdrL = buildStaticLayout(shopHdr, bodyBoldPaint, CONTENT_WIDTH.toInt())
+            currentPage.drawCommands.add { canvas -> drawLayout(canvas, sHdrL, MARGIN_H + 2f, sy) }
+            currentPage.cursorY += sHdrL.height + 6f
+
+            owedShops.forEach { ss ->
+              ensureSpace(20f)
+              val ry = currentPage.cursorY
+              val owedTxt = BengaliFormatters.formatTaka(ss.owedAmount, language = lang)
+              val lL = buildStaticLayout(ss.shop.name, bodyPaint, (CONTENT_WIDTH * 0.55f).toInt())
+              val rL =
+                buildStaticLayout(
+                  owedTxt,
+                  bodyBoldPaint,
+                  (CONTENT_WIDTH * 0.40f).toInt(),
+                  Layout.Alignment.ALIGN_OPPOSITE,
+                )
+              currentPage.drawCommands.add { canvas ->
+                drawLayout(canvas, lL, MARGIN_H + 6f, ry)
+                drawLayout(canvas, rL, PAGE_WIDTH - MARGIN_H - 6f - rL.width, ry)
+              }
+              currentPage.cursorY += maxOf(lL.height, rL.height) + 5f
+            }
+            addSpace(6f)
+          }
+        }
+      }
+
     return pages
   }
 
@@ -1197,6 +1396,237 @@ object MonthlyPdfGenerator {
         }
         currentPage.cursorY += 18f
       }
+    }
+
+    return pages
+  }
+
+  fun generateShopStatementPdf(
+    context: Context,
+    summary: ShopSummary,
+    periodLabel: String,
+    profileName: String,
+    generatedDateIso: String,
+    language: AppLanguage,
+  ): GeneratedPdfResult {
+    val pages =
+      buildShopStatementPagePlans(
+        context = context,
+        summary = summary,
+        periodLabel = periodLabel,
+        profileName = profileName,
+        generatedDateIso = generatedDateIso,
+        language = language,
+      )
+    val totalPages = pages.size.coerceAtLeast(1)
+    val doc = PdfDocument()
+    try {
+      pages.forEachIndexed { idx, plan ->
+        val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, idx + 1).create()
+        val page = doc.startPage(pageInfo)
+        renderPlanToCanvas(
+          context = context,
+          canvas = page.canvas,
+          plan = plan,
+          pageNumber = idx + 1,
+          totalPages = totalPages,
+          language = language,
+        )
+        doc.finishPage(page)
+      }
+      val reportsDir = File(context.cacheDir, "reports").apply { mkdirs() }
+      val safeShopName =
+        summary.shop.name.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "shop" }
+      val fileName = "KhorochKhata_Shop_${safeShopName}_$generatedDateIso.pdf"
+      val outFile = File(reportsDir, fileName)
+      FileOutputStream(outFile).use { fos ->
+        doc.writeTo(fos)
+        fos.flush()
+      }
+      return GeneratedPdfResult(
+        file = outFile,
+        fileName = fileName,
+        yearMonth = generatedDateIso.take(7),
+        pageCount = totalPages,
+        entryCount = summary.timeline.size,
+      )
+    } finally {
+      doc.close()
+    }
+  }
+
+  internal fun buildShopStatementPagePlans(
+    context: Context,
+    summary: ShopSummary,
+    periodLabel: String,
+    profileName: String,
+    generatedDateIso: String,
+    language: AppLanguage,
+  ): List<PageRenderPlan> {
+    val baseTypeface =
+      runCatching { ResourcesCompat.getFont(context, R.font.hind_siliguri) }.getOrNull()
+        ?: Typeface.DEFAULT
+    val boldTypeface = Typeface.create(baseTypeface, Typeface.BOLD)
+    val normalTypeface = Typeface.create(baseTypeface, Typeface.NORMAL)
+
+    val generatedLabel = BengaliFormatters.formatBengaliDate(generatedDateIso, language)
+    val titlePaint = createTextPaint(boldTypeface, 17f, Color.WHITE)
+    val subtitlePaint = createTextPaint(normalTypeface, 10f, 0xFFE3F1EC.toInt())
+    val sectionTitlePaint = createTextPaint(boldTypeface, 12.5f, COLOR_GREEN)
+    val bodyPaint = createTextPaint(normalTypeface, 10f, COLOR_INK)
+    val bodyBoldPaint = createTextPaint(boldTypeface, 10f, COLOR_INK)
+    val mutedPaint = createTextPaint(normalTypeface, 9f, COLOR_MUTED)
+    val redBoldPaint = createTextPaint(boldTypeface, 10f, COLOR_RED)
+    val greenBoldPaint = createTextPaint(boldTypeface, 10f, COLOR_GREEN)
+
+    val pages = mutableListOf<PageRenderPlan>()
+    var currentPage = PageRenderPlan()
+    pages.add(currentPage)
+
+    fun ensureSpace(neededHeight: Float) {
+      if (currentPage.cursorY + neededHeight > MAX_Y) {
+        val next = PageRenderPlan()
+        pages.add(next)
+        currentPage = next
+      }
+    }
+
+    fun addSectionHeader(text: String) {
+      ensureSpace(26f)
+      val layout = buildStaticLayout(text, sectionTitlePaint, CONTENT_WIDTH.toInt())
+      val y = currentPage.cursorY
+      currentPage.drawCommands.add { canvas -> drawLayout(canvas, layout, MARGIN_H, y) }
+      currentPage.cursorY += layout.height + 6f
+    }
+
+    val headerTitle =
+      if (language == AppLanguage.ENGLISH) "Shop Credit Statement • ${summary.shop.name}"
+      else "দোকান বাকি হিসাব • ${summary.shop.name}"
+    val subParts =
+      buildList {
+        add(summary.shop.shopTypeEnum.displayName(language == AppLanguage.ENGLISH))
+        if (periodLabel.isNotBlank()) add(periodLabel)
+        if (summary.shop.phone.isNotBlank()) add(summary.shop.phone)
+        if (profileName.isNotBlank()) add(profileName.trim())
+        add(generatedLabel)
+      }.joinToString("  •  ")
+
+    val tLayout = buildStaticLayout(headerTitle, titlePaint, (CONTENT_WIDTH - 24f).toInt())
+    val sLayout = buildStaticLayout(subParts, subtitlePaint, (CONTENT_WIDTH - 24f).toInt())
+    val bannerH = tLayout.height + sLayout.height + 24f
+    val bannerTop = currentPage.cursorY
+    currentPage.drawCommands.add { canvas ->
+      val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_GREEN }
+      canvas.drawRoundRect(
+        RectF(MARGIN_H, bannerTop, PAGE_WIDTH - MARGIN_H, bannerTop + bannerH),
+        12f,
+        12f,
+        bgPaint,
+      )
+      drawLayout(canvas, tLayout, MARGIN_H + 14f, bannerTop + 10f)
+      drawLayout(canvas, sLayout, MARGIN_H + 14f, bannerTop + 14f + tLayout.height)
+    }
+    currentPage.cursorY += bannerH + 14f
+
+    val statPairs =
+      if (language == AppLanguage.ENGLISH) {
+        listOf(
+          "Total Owed" to BengaliFormatters.formatTaka(summary.owedAmount, language = language),
+          "This Period Purchases" to BengaliFormatters.formatTaka(summary.totalPurchasedThisPeriod, language = language),
+          "Total Purchased (All)" to BengaliFormatters.formatTaka(summary.totalPurchased, language = language),
+          "Total Paid" to BengaliFormatters.formatTaka(summary.totalPaid, language = language),
+        )
+      } else {
+        listOf(
+          "বর্তমান মোট বাকি" to BengaliFormatters.formatTaka(summary.owedAmount, language = language),
+          "এই মাসে কেনা" to BengaliFormatters.formatTaka(summary.totalPurchasedThisPeriod, language = language),
+          "সর্বমোট বাকি কেনা" to BengaliFormatters.formatTaka(summary.totalPurchased, language = language),
+          "মোট পরিশোধ" to BengaliFormatters.formatTaka(summary.totalPaid, language = language),
+        )
+      }
+    val boxH = statPairs.size * 20f + 16f
+    ensureSpace(boxH + 8f)
+    val boxTop = currentPage.cursorY
+    currentPage.drawCommands.add { canvas ->
+      val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_BG_WARM }
+      canvas.drawRoundRect(
+        RectF(MARGIN_H, boxTop, PAGE_WIDTH - MARGIN_H, boxTop + boxH),
+        10f,
+        10f,
+        cardPaint,
+      )
+      statPairs.forEachIndexed { idx, (k, v) ->
+        val ry = boxTop + 10f + idx * 20f
+        val kl = buildStaticLayout(k, if (idx == 0) bodyBoldPaint else mutedPaint, 240)
+        val vl =
+          buildStaticLayout(
+            v,
+            if (idx == 0) redBoldPaint else bodyBoldPaint,
+            (CONTENT_WIDTH - 260f).toInt(),
+            Layout.Alignment.ALIGN_OPPOSITE,
+          )
+        drawLayout(canvas, kl, MARGIN_H + 12f, ry)
+        drawLayout(canvas, vl, PAGE_WIDTH - MARGIN_H - 12f - vl.width, ry)
+      }
+    }
+    currentPage.cursorY += boxH + 14f
+
+    addSectionHeader(if (language == AppLanguage.ENGLISH) "Timeline (Purchases & Payments)" else "লেনদেনের বিবরণী (কেনাকাটা ও পরিশোধ)")
+    summary.timeline.forEach { item ->
+      val dateStr = BengaliFormatters.formatBengaliShortDate(item.dateIso, language)
+      val prefix = if (item.type == ShopTimelineType.PURCHASE) "+" else "-"
+      val amtTxt = "$prefix${BengaliFormatters.formatTaka(item.amount, language = language)}"
+      val balTxt =
+        (if (language == AppLanguage.ENGLISH) "Bal: " else "বাকি: ") +
+          BengaliFormatters.formatTaka(item.runningBalance, language = language)
+      val leftL = buildStaticLayout("$dateStr · ${item.title}", bodyBoldPaint, (CONTENT_WIDTH * 0.62f).toInt())
+      val subText =
+        buildString {
+          if (item.subtitle.isNotBlank()) append(item.subtitle)
+          item.purchaseDetail?.items?.takeIf { it.isNotEmpty() }?.let { lines ->
+            val itemsSummary =
+              lines.joinToString("; ") { l ->
+                val q =
+                  if (l.quantity % 1.0 == 0.0) l.quantity.toInt().toString()
+                  else l.quantity.toString()
+                "${l.itemName} ($q × ${BengaliFormatters.formatTaka(l.unitPrice, language = language)})"
+              }
+            if (isNotEmpty()) append(" • ")
+            append(itemsSummary)
+          }
+        }
+      val subL =
+        if (subText.isNotBlank()) buildStaticLayout(subText, mutedPaint, (CONTENT_WIDTH * 0.62f).toInt())
+        else null
+      val amtPaint = if (item.type == ShopTimelineType.PURCHASE) redBoldPaint else greenBoldPaint
+      val rightTopL =
+        buildStaticLayout(
+          amtTxt,
+          amtPaint,
+          (CONTENT_WIDTH * 0.34f).toInt(),
+          Layout.Alignment.ALIGN_OPPOSITE,
+        )
+      val rightSubL =
+        buildStaticLayout(
+          balTxt,
+          mutedPaint,
+          (CONTENT_WIDTH * 0.34f).toInt(),
+          Layout.Alignment.ALIGN_OPPOSITE,
+        )
+      val rowH = maxOf(leftL.height + (subL?.height ?: 0), rightTopL.height + rightSubL.height) + 12f
+      ensureSpace(rowH)
+      val ry = currentPage.cursorY
+      currentPage.drawCommands.add { canvas ->
+        drawLayout(canvas, leftL, MARGIN_H + 4f, ry + 3f)
+        if (subL != null) {
+          drawLayout(canvas, subL, MARGIN_H + 4f, ry + 5f + leftL.height)
+        }
+        drawLayout(canvas, rightTopL, PAGE_WIDTH - MARGIN_H - 4f - rightTopL.width, ry + 3f)
+        drawLayout(canvas, rightSubL, PAGE_WIDTH - MARGIN_H - 4f - rightSubL.width, ry + 5f + rightTopL.height)
+        val divP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_DIVIDER; strokeWidth = 0.5f }
+        canvas.drawLine(MARGIN_H, ry + rowH - 1f, PAGE_WIDTH - MARGIN_H, ry + rowH - 1f, divP)
+      }
+      currentPage.cursorY += rowH
     }
 
     return pages

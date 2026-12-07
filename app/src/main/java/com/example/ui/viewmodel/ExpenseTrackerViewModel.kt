@@ -18,7 +18,13 @@ import com.example.data.BackupProfileData
 import com.example.data.CategoryCatalog
 import com.example.data.CategoryEntity
 import com.example.data.CategoryItem
+import com.example.data.CreditPurchaseEntity
+import com.example.data.CreditPurchaseItemDraft
+import com.example.data.CreditPurchaseItemEntity
 import com.example.data.CustomCategoryConfig
+import com.example.data.DebtEntity
+import com.example.data.DebtPaymentEntity
+import com.example.data.DebtType
 import com.example.data.DriveAuthOutcome
 import com.example.data.DriveOfflineException
 import com.example.data.DriveRateOrQuotaException
@@ -38,10 +44,19 @@ import com.example.data.ReceiptPhotoAttachmentCodec
 import com.example.data.RecurringFrequency
 import com.example.data.RecurringRuleEntity
 import com.example.data.ReminderRepeat
+import com.example.data.SavingsGoalEntity
+import com.example.data.SavingsGoalTransactionEntity
+import com.example.data.SavingsTxType
+import com.example.data.ShopEntity
+import com.example.data.ShopPaymentEntity
+import com.example.data.ShopType
 import com.example.data.ShoppingItemEntity
 import com.example.data.TodoItemEntity
 import com.example.data.UndoClosePeriodResult
 import com.example.data.UserProfilePrefs
+import com.example.data.WalletEntity
+import com.example.data.WalletTransferEntity
+import com.example.data.WalletType
 import com.example.ui.theme.AppLanguage
 import com.example.worker.DriveAutoBackupScheduler
 import com.example.worker.RecurringExecutionCoordinator
@@ -51,7 +66,10 @@ import com.example.util.BengaliFormatters
 import com.example.util.CsvExporter
 import com.example.util.CsvImportPlan
 import com.example.util.CsvImporter
+import com.example.util.DebtFilter
+import com.example.util.DebtOverviewSummary
 import com.example.util.GeneratedPdfResult
+import com.example.util.MoneyManagerEngine
 import com.example.util.MonthlyPdfGenerator
 import com.example.util.MonthlyPdfReportInput
 import com.example.util.PeriodAnalyticsEngine
@@ -61,9 +79,14 @@ import com.example.util.PinHasher
 import com.example.util.ReceiptPhotoStorage
 import com.example.util.ReminderNotificationHelper
 import com.example.util.SalaryCyclePaceResult
+import com.example.util.SavingsGoalSummary
 import com.example.util.SearchCriteria
 import com.example.util.SearchResultsSummary
+import com.example.util.ShopOverviewSummary
+import com.example.util.ShopSummary
 import com.example.util.TaskReminderScheduler
+import com.example.util.WalletLedgerItem
+import com.example.util.WalletOverviewSummary
 import com.example.util.YearlyPdfReportInput
 import com.example.util.YearlyReportSummary
 import java.text.SimpleDateFormat
@@ -305,9 +328,30 @@ data class ExpenseTrackerUiState(
   val searchCriteria: SearchCriteria = SearchCriteria(),
   val searchResults: SearchResultsSummary = SearchResultsSummary(),
   val pendingUndoMergeConfirmation: UndoClosePeriodResult.NeedsMergeConfirmation? = null,
+  // Amar Taka (Wallets, Savings Goals, Debt Ledger) & Shop Credit Ledger
+  val walletOverview: WalletOverviewSummary = WalletOverviewSummary(),
+  val walletTransfers: List<WalletTransferEntity> = emptyList(),
+  val lastUsedWalletId: Long = WalletEntity.DEFAULT_WALLET_ID,
+  val savingsGoalSummaries: List<SavingsGoalSummary> = emptyList(),
+  val periodSavingsDeposited: Double = 0.0,
+  val debtOverview: DebtOverviewSummary = DebtOverviewSummary(),
+  val debtFilter: DebtFilter = DebtFilter.ALL,
+  val debtSearchQuery: String = "",
+  val shopOverview: ShopOverviewSummary = ShopOverviewSummary(),
+  val shopSearchQuery: String = "",
+  val homePeriodCreditSpent: Double = 0.0,
+  val homePeriodCashSpent: Double = 0.0,
+  val selectedPeriodCreditSpent: Double = 0.0,
+  val selectedPeriodCashSpent: Double = 0.0,
 ) {
   val hasUnsavedNewExpenseDraft: Boolean
     get() = newExpenseDraft?.hasAnyUserData() == true
+
+  val totalShopOwed: Double
+    get() = shopOverview.totalOwed
+
+  val creditItemSuggestions: List<String>
+    get() = shopOverview.allItemNameSuggestions
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -350,6 +394,9 @@ class ExpenseTrackerViewModel(
     MutableStateFlow(appContext?.let { ReceiptPhotoStorage.calculateReceiptPhotosSizeBytes(it) } ?: 0L)
   private val pendingDriveRestorePromptFlow = MutableStateFlow<DriveRestorePromptState?>(null)
   private val isCsvImportingFlow = MutableStateFlow(false)
+  private val debtFilterFlow = MutableStateFlow(DebtFilter.ALL)
+  private val debtSearchQueryFlow = MutableStateFlow("")
+  private val shopSearchQueryFlow = MutableStateFlow("")
 
   @Volatile private var latestPinHash: String? = null
   @Volatile private var latestLanguage: AppLanguage = AppLanguage.BENGALI
@@ -372,6 +419,9 @@ class ExpenseTrackerViewModel(
   private val _yearlyPdfReportState = MutableStateFlow<PdfReportUiState>(PdfReportUiState.Idle)
   val yearlyPdfReportState: StateFlow<PdfReportUiState> = _yearlyPdfReportState
 
+  private val _shopStatementPdfState = MutableStateFlow<PdfReportUiState>(PdfReportUiState.Idle)
+  val shopStatementPdfState: StateFlow<PdfReportUiState> = _shopStatementPdfState
+
   private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
   val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
 
@@ -386,6 +436,7 @@ class ExpenseTrackerViewModel(
   init {
     viewModelScope.launch(Dispatchers.IO + safeExceptionHandler) {
       repository.ensureCategoriesSeeded()
+      repository.ensureDefaultWalletSeeded()
       val legacyCats = preferencesRepository.customCategories.first()
       if (legacyCats.isNotEmpty()) {
         repository.syncLegacyCustomCategories(legacyCats)
@@ -656,6 +707,76 @@ class ExpenseTrackerViewModel(
       )
     }
 
+  private val walletsAndTransfersFlow =
+    combine(
+      repository.observeAllWallets(),
+      repository.observeAllWalletTransfers(),
+    ) { wallets, transfers ->
+      wallets to transfers
+    }
+
+  private val savingsSliceFlow =
+    combine(
+      repository.observeAllSavingsGoals(),
+      repository.observeAllSavingsGoalTransactions(),
+    ) { goals, txs ->
+      goals to txs
+    }
+
+  private val debtsSliceFlow =
+    combine(
+      repository.observeAllDebts(),
+      repository.observeAllDebtPayments(),
+      debtFilterFlow,
+      debtSearchQueryFlow,
+    ) { debts, payments, filter, query ->
+      DebtsRawSlice(debts, payments, filter, query)
+    }
+
+  private val shopsSliceFlow =
+    combine(
+      repository.observeAllShops(),
+      repository.observeAllCreditPurchases(),
+      repository.observeAllCreditPurchaseItems(),
+      repository.observeAllShopPayments(),
+    ) { shops, purchases, items, payments ->
+      ShopsRawSlice(shops, purchases, items, payments)
+    }
+
+  private val amarTakaMetaFlow =
+    combine(
+      preferencesRepository.lastUsedWalletId,
+      shopSearchQueryFlow,
+    ) { lastWalletId, shopQuery ->
+      lastWalletId to shopQuery
+    }
+
+  private val amarTakaAndShopsFlow =
+    combine(
+      walletsAndTransfersFlow,
+      savingsSliceFlow,
+      debtsSliceFlow,
+      shopsSliceFlow,
+      amarTakaMetaFlow,
+    ) { walletsTransfers, savings, debtsSlice, shopsSlice, meta ->
+      AmarTakaAndShopsSlice(
+        wallets = walletsTransfers.first,
+        transfers = walletsTransfers.second,
+        savingsGoals = savings.first,
+        savingsTransactions = savings.second,
+        debts = debtsSlice.debts,
+        debtPayments = debtsSlice.payments,
+        debtFilter = debtsSlice.filter,
+        debtSearchQuery = debtsSlice.query,
+        shops = shopsSlice.shops,
+        creditPurchases = shopsSlice.purchases,
+        creditPurchaseItems = shopsSlice.items,
+        shopPayments = shopsSlice.payments,
+        lastUsedWalletId = meta.first,
+        shopSearchQuery = meta.second,
+      )
+    }
+
   val uiState: StateFlow<ExpenseTrackerUiState> =
     combine(
       baseFilterStateFlow,
@@ -670,6 +791,7 @@ class ExpenseTrackerViewModel(
       draftsSliceFlow,
       incomeAndRecurringFlow,
       periodAndSearchMetaFlow,
+      amarTakaAndShopsFlow,
     ) { values ->
       val filter = values[0] as FilterSlice
       @Suppress("UNCHECKED_CAST") val todayList = values[1] as List<ExpenseEntity>
@@ -683,6 +805,7 @@ class ExpenseTrackerViewModel(
       val draftSlice = values[9] as DraftSlice
       val incomeAndRecurringSlice = values[10] as IncomeAndRecurringSlice
       val periodSlice = values[11] as PeriodAndSearchSlice
+      val amarTakaSlice = values[12] as AmarTakaAndShopsSlice
 
       buildUiState(
         filter = filter,
@@ -699,6 +822,7 @@ class ExpenseTrackerViewModel(
         draftSlice = draftSlice,
         incomeAndRecurringSlice = incomeAndRecurringSlice,
         periodSlice = periodSlice,
+        amarTakaSlice = amarTakaSlice,
       )
     }
       .flowOn(Dispatchers.Default)
@@ -716,6 +840,7 @@ class ExpenseTrackerViewModel(
     hasRunDeferredMaintenance = true
     viewModelScope.launch(Dispatchers.IO + safeExceptionHandler) {
       runCatching { repository.ensureCategoriesSeeded() }
+      runCatching { repository.ensureDefaultWalletSeeded() }
       runCatching {
         val legacyCats = preferencesRepository.customCategories.first()
         if (legacyCats.isNotEmpty()) {
@@ -724,6 +849,9 @@ class ExpenseTrackerViewModel(
       }
       runCatching { preferencesRepository.cleanupLegacyScreenTimePreferences() }
       runCatching { checkSalaryDayReminderIfDue() }
+      runCatching {
+        appContext?.let { RecurringExecutionCoordinator.evaluateAmarTakaNotifications(it) }
+      }
       runCatching { refreshReceiptPhotosStorageBytes() }
       runCatching {
         val ctx = appContext
@@ -1266,6 +1394,10 @@ class ExpenseTrackerViewModel(
     dateIso: String,
     isNeeded: Boolean,
     receiptPhotos: List<ReceiptPhotoAttachment> = emptyList(),
+    walletId: Long = WalletEntity.DEFAULT_WALLET_ID,
+    isCreditPurchase: Boolean = false,
+    creditShopId: Long? = null,
+    creditItems: List<CreditPurchaseItemDraft> = emptyList(),
   ) {
     saveExpense(
       editingId = editingId,
@@ -1277,6 +1409,10 @@ class ExpenseTrackerViewModel(
       dateIso = dateIso,
       isNeeded = isNeeded,
       receiptPhotos = receiptPhotos,
+      walletId = walletId,
+      isCreditPurchase = isCreditPurchase,
+      creditShopId = creditShopId,
+      creditItems = creditItems,
     )
   }
 
@@ -1309,6 +1445,13 @@ class ExpenseTrackerViewModel(
     }
   }
 
+  suspend fun loadCreditDetailsForExpense(
+    expenseId: Long,
+  ): Pair<CreditPurchaseEntity, List<CreditPurchaseItemEntity>>? =
+    withContext(Dispatchers.IO) {
+      repository.getCreditPurchaseForExpenseSnapshot(expenseId)
+    }
+
   fun saveExpense(
     editingId: Long?,
     amount: Double,
@@ -1320,8 +1463,14 @@ class ExpenseTrackerViewModel(
     isNeeded: Boolean,
     repeatMonthly: Boolean = false,
     receiptPhotos: List<ReceiptPhotoAttachment> = emptyList(),
+    walletId: Long = WalletEntity.DEFAULT_WALLET_ID,
+    isCreditPurchase: Boolean = false,
+    creditShopId: Long? = null,
+    creditItems: List<CreditPurchaseItemDraft> = emptyList(),
   ) {
     if (!amount.isFinite() || amount <= 0.0) return
+    val useCredit = isCreditPurchase && (creditShopId != null && creditShopId > 0L)
+    val resolvedWalletId = walletId.takeIf { it > 0L } ?: WalletEntity.DEFAULT_WALLET_ID
     if (editingId == null) {
       newDraftOverrideFlow.value = DraftOverrideSlot.Value(null)
     } else {
@@ -1352,6 +1501,8 @@ class ExpenseTrackerViewModel(
         isNeeded = isNeeded,
         createdAt = nowMs,
         receiptPhotosJson = photosJson,
+        walletId = resolvedWalletId,
+        isCreditPurchase = useCredit,
       )
 
     // Optimistically reflect change in UI immediately before Room completes IO
@@ -1369,6 +1520,7 @@ class ExpenseTrackerViewModel(
     viewModelScope.launch(safeExceptionHandler) {
       val dbEntity = optimisticEntity.copy(id = editingId ?: 0L)
       var categoryExceededSnackbar = false
+      var shopLimitExceededName: String? = null
       var cancelledDuringSave = false
       val saveResult =
         withContext(Dispatchers.IO) {
@@ -1385,7 +1537,33 @@ class ExpenseTrackerViewModel(
             val previousPhotos =
               if (editingId != null) repository.getExpenseById(editingId)?.receiptPhotos.orEmpty()
               else emptyList()
-            val savedExpenseId = repository.saveExpense(dbEntity)
+            val savedExpenseId =
+              if (useCredit && creditShopId != null) {
+                val itemEntities =
+                  creditItems
+                    .filter { it.itemName.isNotBlank() }
+                    .map { line ->
+                      val qty = line.parsedQuantity() ?: 1.0
+                      val unit = line.parsedUnitPrice() ?: 0.0
+                      CreditPurchaseItemEntity(
+                        purchaseId = 0L,
+                        itemName = line.itemName.trim(),
+                        quantity = qty,
+                        unitPrice = unit,
+                        lineTotal = qty * unit,
+                      )
+                    }
+                repository.saveCreditExpenseTransaction(
+                  expense = dbEntity,
+                  shopId = creditShopId,
+                  items = itemEntities,
+                )
+              } else {
+                repository.saveExpense(dbEntity)
+              }
+            if (!useCredit) {
+              preferencesRepository.setLastUsedWalletId(resolvedWalletId)
+            }
             if (tempId != null && savedExpenseId > 0L) {
               resolvedOptimisticTempIdToDbId[tempId] = savedExpenseId
               resolvedOptimisticTempIdToDbId.remove(tempId + 64L)
@@ -1413,7 +1591,7 @@ class ExpenseTrackerViewModel(
             refreshReceiptPhotosStorageBytes()
             if (editingId == null) {
               preferencesRepository.clearExpenseDraft()
-              if (repeatMonthly) {
+              if (repeatMonthly && !useCredit) {
                 val day = dateIso.takeLast(2).toIntOrNull()?.coerceIn(1, 31) ?: 1
                 val ruleTitle = trimmedItemName.ifBlank { resolvedCategory.label(latestLanguage) }
                 val rule =
@@ -1431,12 +1609,29 @@ class ExpenseTrackerViewModel(
                     remindDaysBefore = 1,
                     isPaused = false,
                     lastProcessedDateIso = dateIso,
+                    walletId = resolvedWalletId,
                   )
                 repository.saveRecurringRule(rule)
                 appContext?.let { ctx -> RecurringExpenseScheduler.ensureDailyScheduled(ctx) }
               }
             } else {
               preferencesRepository.clearEditExpenseDraft(editingId)
+            }
+
+            if (useCredit && creditShopId != null) {
+              val shopSummary =
+                MoneyManagerEngine.computeShopOverview(
+                  shops = repository.getAllShopsSnapshot(),
+                  creditPurchases = repository.getAllCreditPurchasesSnapshot(),
+                  creditItems = repository.getAllCreditPurchaseItemsSnapshot(),
+                  shopPayments = repository.getAllShopPaymentsSnapshot(),
+                  expenses = repository.getAllExpensesSnapshot(),
+                  todayIso = dateIso,
+                  language = latestLanguage,
+                ).allSummaries.firstOrNull { it.shop.id == creditShopId }
+              if (shopSummary?.limitStatus == com.example.util.ShopLimitStatus.EXCEEDED) {
+                shopLimitExceededName = shopSummary.shop.name
+              }
             }
 
             // Check per-category budget thresholds scoped to the active/matching salary-cycle period (or calendar month fallback)
@@ -1521,6 +1716,9 @@ class ExpenseTrackerViewModel(
                 }
               }
             }
+            appContext?.let { ctx ->
+              RecurringExecutionCoordinator.evaluateAmarTakaNotifications(ctx)
+            }
           }
         }
       val wasCancelled =
@@ -1536,21 +1734,38 @@ class ExpenseTrackerViewModel(
       }
       if (wasCancelled) return@launch
       if (saveResult.isSuccess) {
-        if (categoryExceededSnackbar) {
-          _snackbarMessages.tryEmit(
-            if (latestLanguage == AppLanguage.ENGLISH) "Category budget exceeded"
-            else "এই ক্যাটাগরির বাজেট পার হয়েছে"
-          )
-        } else {
-          val formattedAmt = BengaliFormatters.formatTaka(amount, language = latestLanguage)
-          _snackbarMessages.tryEmit(
-            if (latestLanguage == AppLanguage.ENGLISH) {
-              if (editingId == null) "Expense saved ($formattedAmt)" else "Expense updated"
-            } else {
-              if (editingId == null) "নতুন খরচ সংরক্ষিত হয়েছে ($formattedAmt)"
-              else "খরচ আপডেট করা হয়েছে"
-            }
-          )
+        when {
+          shopLimitExceededName != null -> {
+            val sName = shopLimitExceededName!!
+            _snackbarMessages.tryEmit(
+              if (latestLanguage == AppLanguage.ENGLISH) "$sName credit limit exceeded!"
+              else "$sName-এর বাকির সীমা ছাড়িয়ে গেছে!"
+            )
+          }
+          categoryExceededSnackbar -> {
+            _snackbarMessages.tryEmit(
+              if (latestLanguage == AppLanguage.ENGLISH) "Category budget exceeded"
+              else "এই ক্যাটাগরির বাজেট পার হয়েছে"
+            )
+          }
+          else -> {
+            val formattedAmt = BengaliFormatters.formatTaka(amount, language = latestLanguage)
+            _snackbarMessages.tryEmit(
+              if (latestLanguage == AppLanguage.ENGLISH) {
+                when {
+                  editingId != null -> "Expense updated"
+                  useCredit -> "Credit expense saved ($formattedAmt)"
+                  else -> "Expense saved ($formattedAmt)"
+                }
+              } else {
+                when {
+                  editingId != null -> "খরচ আপডেট করা হয়েছে"
+                  useCredit -> "বাকিতে খরচ সংরক্ষিত হয়েছে ($formattedAmt)"
+                  else -> "নতুন খরচ সংরক্ষিত হয়েছে ($formattedAmt)"
+                }
+              }
+            )
+          }
         }
       } else {
         _snackbarMessages.tryEmit(
@@ -1599,8 +1814,10 @@ class ExpenseTrackerViewModel(
     categoryKey: String,
     note: String,
     dateIso: String,
+    walletId: Long = WalletEntity.DEFAULT_WALLET_ID,
   ) {
     if (!amount.isFinite() || amount <= 0.0) return
+    val resolvedWalletId = walletId.takeIf { it > 0L } ?: WalletEntity.DEFAULT_WALLET_ID
     if (editingId == null) {
       newIncomeDraftOverrideFlow.value = IncomeDraftOverrideSlot.Value(null)
     } else {
@@ -1620,14 +1837,19 @@ class ExpenseTrackerViewModel(
         dateIso = dateIso,
         yearMonth = yearMonth,
         createdAt = System.currentTimeMillis(),
+        walletId = resolvedWalletId,
       )
     viewModelScope.launch(safeExceptionHandler) {
       withContext(Dispatchers.IO) {
         repository.saveIncome(entity)
+        preferencesRepository.setLastUsedWalletId(resolvedWalletId)
         if (editingId == null) {
           preferencesRepository.clearIncomeDraft()
         } else {
           preferencesRepository.clearEditIncomeDraft(editingId)
+        }
+        appContext?.let { ctx ->
+          RecurringExecutionCoordinator.evaluateAmarTakaNotifications(ctx)
         }
       }
       if (editingId == null && yearMonth != selectedYearMonthFlow.value) {
@@ -1650,6 +1872,9 @@ class ExpenseTrackerViewModel(
       withContext(Dispatchers.IO) {
         repository.deleteIncome(income)
         preferencesRepository.clearEditIncomeDraft(income.id)
+        appContext?.let { ctx ->
+          RecurringExecutionCoordinator.evaluateAmarTakaNotifications(ctx)
+        }
       }
       _snackbarMessages.tryEmit(
         if (latestLanguage == AppLanguage.ENGLISH) "Income deleted"
@@ -1675,8 +1900,10 @@ class ExpenseTrackerViewModel(
     endDateIso: String?,
     remindDaysBefore: Int,
     isPaused: Boolean = false,
+    walletId: Long = WalletEntity.DEFAULT_WALLET_ID,
   ) {
     if (itemName.isBlank() || !amount.isFinite() || amount <= 0.0) return
+    val resolvedWalletId = walletId.takeIf { it > 0L } ?: WalletEntity.DEFAULT_WALLET_ID
     val resolvedCategory = CategoryCatalog.resolveForExpense(0L, categoryKey, latestResolvedCategories)
     viewModelScope.launch(safeExceptionHandler) {
       withContext(Dispatchers.IO) {
@@ -1702,6 +1929,7 @@ class ExpenseTrackerViewModel(
             lastProcessedDateIso = existing?.lastProcessedDateIso,
             lastRemindedDueDateIso = existing?.lastRemindedDueDateIso,
             createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+            walletId = resolvedWalletId,
           )
         repository.saveRecurringRule(rule)
         appContext?.let { ctx ->
@@ -1790,6 +2018,9 @@ class ExpenseTrackerViewModel(
               ReceiptPhotoStorage.deleteAttachments(attachmentsToRemove)
             }
             refreshReceiptPhotosStorageBytes()
+            appContext?.let { ctx ->
+              RecurringExecutionCoordinator.evaluateAmarTakaNotifications(ctx)
+            }
           }
         }
       optimisticExpenseFlow.update { current ->
@@ -2018,7 +2249,31 @@ class ExpenseTrackerViewModel(
             val categories =
               if (dbCategories.isEmpty()) latestResolvedCategories + latestResolvedIncomeCategories
               else dbCategories.map(CategoryCatalog::fromEntity)
-            val csv = CsvExporter.exportExpensesToCsv(expenses, latestLanguage, categories, incomes)
+            val wallets = repository.getAllWalletsSnapshot()
+            val transfers = repository.getAllWalletTransfersSnapshot()
+            val goals = repository.getAllSavingsGoalsSnapshot()
+            val goalTxs = repository.getAllSavingsGoalTransactionsSnapshot()
+            val debts = repository.getAllDebtsSnapshot()
+            val debtPayments = repository.getAllDebtPaymentsSnapshot()
+            val shops = repository.getAllShopsSnapshot()
+            val creditPurchases = repository.getAllCreditPurchasesSnapshot()
+            val shopPayments = repository.getAllShopPaymentsSnapshot()
+            val csv =
+              CsvExporter.exportExpensesToCsv(
+                expenses = expenses,
+                language = latestLanguage,
+                categories = categories,
+                incomes = incomes,
+                wallets = wallets,
+                transfers = transfers,
+                savingsGoals = goals,
+                savingsTransactions = goalTxs,
+                debts = debts,
+                debtPayments = debtPayments,
+                shops = shops,
+                creditPurchases = creditPurchases,
+                shopPayments = shopPayments,
+              )
             contentResolver.openOutputStream(uri)?.use { out ->
               out.write(csv.toByteArray(Charsets.UTF_8))
               out.flush()
@@ -2052,15 +2307,25 @@ class ExpenseTrackerViewModel(
       val ctx = activityContext ?: appContext
       val currentAvatarPath = preferencesRepository.userProfile.first().localAvatarPath
       val existingTasks = repository.getAllTodoItemsSnapshot()
+      val existingDebts = repository.getAllDebtsSnapshot()
+      val existingShops = repository.getAllShopsSnapshot()
       withContext(Dispatchers.IO) {
         ctx?.let { context ->
           AvatarStorageHelper.deleteLocalAvatar(context, currentAvatarPath)
           ReceiptPhotoStorage.clearAllReceiptPhotos(context)
           DriveAutoBackupScheduler.cancelAll(context)
           existingTasks.forEach { TaskReminderScheduler.cancelTaskReminder(context, it.id) }
+          existingDebts.forEach {
+            ReminderNotificationHelper.cancelDebtReminderNotification(context, it.id)
+          }
+          existingShops.forEach {
+            ReminderNotificationHelper.cancelShopReminderNotification(context, it.id)
+          }
+          ReminderNotificationHelper.cancelSalaryShopReminderNotification(context)
         }
       }
       repository.clearAllUserData()
+      repository.ensureDefaultWalletSeeded()
       preferencesRepository.clearAllDataPreferences()
       receiptPhotosTotalBytesFlow.value = 0L
       pendingDriveRestorePromptFlow.value = null
@@ -2071,6 +2336,9 @@ class ExpenseTrackerViewModel(
       newIncomeDraftOverrideFlow.value = null
       editIncomeDraftsOverrideFlow.value = emptyMap()
       searchQueryFlow.value = ""
+      debtSearchQueryFlow.value = ""
+      debtFilterFlow.value = DebtFilter.ALL
+      shopSearchQueryFlow.value = ""
       selectedCategoryFilterFlow.value = null
       homeShowAllMonthFlow.value = false
       selectedPeriodIdFlow.value = null
@@ -2182,10 +2450,18 @@ class ExpenseTrackerViewModel(
           val hasPeriodSetup = preferencesRepository.hasCompletedPeriodSetup.first()
           val salaryDay = preferencesRepository.expectedSalaryDay.first()
           val startHidden = preferencesRepository.startWithBalanceHidden.first()
+          val lastWalletId = preferencesRepository.lastUsedWalletId.first()
           val includePhotos = preferencesRepository.backupIncludePhotos.first()
           if (includePhotos) {
-            val allExpenses = withContext(Dispatchers.IO) { repository.getAllExpensesSnapshot() }
-            manager.syncReceiptPhotosToDrive(token, allExpenses).getOrThrow()
+            val (allExpenses, allDebts, allShops) =
+              withContext(Dispatchers.IO) {
+                Triple(
+                  repository.getAllExpensesSnapshot(),
+                  repository.getAllDebtsSnapshot(),
+                  repository.getAllShopsSnapshot(),
+                )
+              }
+            manager.syncReceiptPhotosToDrive(token, allExpenses, allDebts, allShops).getOrThrow()
           }
           val json =
             withContext(Dispatchers.IO) {
@@ -2200,6 +2476,7 @@ class ExpenseTrackerViewModel(
                 hasCompletedPeriodSetup = hasPeriodSetup,
                 expectedSalaryDay = salaryDay,
                 startWithBalanceHidden = startHidden,
+                lastUsedWalletId = lastWalletId,
               )
             }
           manager.uploadBackupToAppDataFolder(token, json).getOrThrow()
@@ -2491,10 +2768,18 @@ class ExpenseTrackerViewModel(
         val hasPeriodSetup = preferencesRepository.hasCompletedPeriodSetup.first()
         val salaryDay = preferencesRepository.expectedSalaryDay.first()
         val startHidden = preferencesRepository.startWithBalanceHidden.first()
+        val lastWalletId = preferencesRepository.lastUsedWalletId.first()
         val includePhotos = preferencesRepository.backupIncludePhotos.first()
         if (includePhotos) {
-          val allExpenses = withContext(Dispatchers.IO) { repository.getAllExpensesSnapshot() }
-          manager.syncReceiptPhotosToDrive(token, allExpenses).getOrThrow()
+          val (allExpenses, allDebts, allShops) =
+            withContext(Dispatchers.IO) {
+              Triple(
+                repository.getAllExpensesSnapshot(),
+                repository.getAllDebtsSnapshot(),
+                repository.getAllShopsSnapshot(),
+              )
+            }
+          manager.syncReceiptPhotosToDrive(token, allExpenses, allDebts, allShops).getOrThrow()
         }
         val json =
           withContext(Dispatchers.IO) {
@@ -2509,6 +2794,7 @@ class ExpenseTrackerViewModel(
               hasCompletedPeriodSetup = hasPeriodSetup,
               expectedSalaryDay = salaryDay,
               startWithBalanceHidden = startHidden,
+              lastUsedWalletId = lastWalletId,
             )
           }
         manager.uploadBackupToAppDataFolder(token, json).getOrThrow()
@@ -2641,6 +2927,7 @@ class ExpenseTrackerViewModel(
             val hasPeriodSetup = preferencesRepository.hasCompletedPeriodSetup.first()
             val salaryDay = preferencesRepository.expectedSalaryDay.first()
             val startHidden = preferencesRepository.startWithBalanceHidden.first()
+            val lastWalletId = preferencesRepository.lastUsedWalletId.first()
             val json =
               repository.exportBackupJson(
                 todayIso = today,
@@ -2653,13 +2940,18 @@ class ExpenseTrackerViewModel(
                 hasCompletedPeriodSetup = hasPeriodSetup,
                 expectedSalaryDay = salaryDay,
                 startWithBalanceHidden = startHidden,
+                lastUsedWalletId = lastWalletId,
               )
             val allExpenses =
               if (includePhotos) repository.getAllExpensesSnapshot() else emptyList()
+            val allDebts =
+              if (includePhotos) repository.getAllDebtsSnapshot() else emptyList()
+            val allShops =
+              if (includePhotos) repository.getAllShopsSnapshot() else emptyList()
             contentResolver.openOutputStream(uri)?.use { out ->
               val ctx = appContext
               if (includePhotos && ctx != null) {
-                ReceiptPhotoStorage.writeBackupZip(ctx, json, allExpenses, out)
+                ReceiptPhotoStorage.writeBackupZip(ctx, json, allExpenses, out, allDebts, allShops)
               } else {
                 out.write(json.toByteArray(Charsets.UTF_8))
                 out.flush()
@@ -2733,12 +3025,43 @@ class ExpenseTrackerViewModel(
             } else {
               payload.expenses
             }
-          val adjustedPayload = payload.copy(expenses = adjustedExpenses)
+          val adjustedDebts =
+            if (ctx != null) {
+              payload.debts.map { debt ->
+                if (debt.photosJson.isBlank()) debt
+                else debt.copy(
+                  photosJson =
+                    ReceiptPhotoStorage.rebindAttachmentsToLocalDir(ctx, debt.photosJson)
+                )
+              }
+            } else {
+              payload.debts
+            }
+          val adjustedShops =
+            if (ctx != null) {
+              payload.shops.map { shop ->
+                if (shop.photosJson.isBlank()) shop
+                else shop.copy(
+                  photosJson =
+                    ReceiptPhotoStorage.rebindAttachmentsToLocalDir(ctx, shop.photosJson)
+                )
+              }
+            } else {
+              payload.shops
+            }
+          val adjustedPayload =
+            payload.copy(
+              expenses = adjustedExpenses,
+              debts = adjustedDebts,
+              shops = adjustedShops,
+            )
           if (driveTokenForPhotos != null && driveManager != null) {
             runCatching {
               driveManager.downloadMissingReceiptPhotosFromDrive(
-                driveTokenForPhotos,
-                adjustedPayload.expenses,
+                accessToken = driveTokenForPhotos,
+                expenses = adjustedPayload.expenses,
+                debts = adjustedPayload.debts,
+                shops = adjustedPayload.shops,
               )
             }
           }
@@ -2783,6 +3106,9 @@ class ExpenseTrackerViewModel(
       if (reboundPayload.startWithBalanceHidden != null) {
         preferencesRepository.setStartWithBalanceHidden(reboundPayload.startWithBalanceHidden)
         isBalanceHiddenSessionFlow.value = reboundPayload.startWithBalanceHidden
+      }
+      reboundPayload.lastUsedWalletId?.takeIf { it > 0L }?.let { restoredWalletId ->
+        preferencesRepository.setLastUsedWalletId(restoredWalletId)
       }
       selectedPeriodIdFlow.value = null
       withContext(Dispatchers.IO) { refreshReceiptPhotosStorageBytes() }
@@ -2957,6 +3283,7 @@ class ExpenseTrackerViewModel(
     draftSlice: DraftSlice,
     incomeAndRecurringSlice: IncomeAndRecurringSlice,
     periodSlice: PeriodAndSearchSlice,
+    amarTakaSlice: AmarTakaAndShopsSlice,
   ): ExpenseTrackerUiState {
     val customCats = securitySlice.customCategories
     val expenseCategoryEntities = categoryEntities.filter { !it.isIncome }
@@ -3523,6 +3850,62 @@ class ExpenseTrackerViewModel(
     val needsFirstSetup =
       !periodSlice.hasCompletedSetup && !hasRealPeriods
 
+    val effectiveWallets =
+      amarTakaSlice.wallets.ifEmpty { listOf(WalletEntity.defaultCashWallet()) }
+    val walletOverview =
+      MoneyManagerEngine.computeWalletOverview(
+        wallets = effectiveWallets,
+        expenses = effectiveAllExpenses,
+        incomes = incomeAndRecurringSlice.allIncomes,
+        transfers = amarTakaSlice.transfers,
+        savingsTransactions = amarTakaSlice.savingsTransactions,
+        debts = amarTakaSlice.debts,
+        debtPayments = amarTakaSlice.debtPayments,
+        currentPeriod = activeOpenPeriod,
+        shopPayments = amarTakaSlice.shopPayments,
+      )
+    val savingsGoalSummaries =
+      MoneyManagerEngine.computeSavingsGoalSummaries(
+        goals = amarTakaSlice.savingsGoals,
+        transactions = amarTakaSlice.savingsTransactions,
+        todayIso = filter.todayIso,
+        language = securitySlice.language,
+        hideBalance = periodSlice.isBalanceHidden,
+      )
+    val periodSavingsDeposited =
+      amarTakaSlice.savingsTransactions
+        .filter { tx ->
+          tx.txType == SavingsTxType.DEPOSIT &&
+            if (hasRealPeriods) PeriodAnalyticsEngine.isDateInPeriod(tx.dateIso, selectedPeriod)
+            else BengaliFormatters.yearMonthFromDate(tx.dateIso) == filter.selectedYearMonth
+        }
+        .sumOf { it.amount }
+    val debtOverview =
+      MoneyManagerEngine.computeDebtOverview(
+        debts = amarTakaSlice.debts,
+        payments = amarTakaSlice.debtPayments,
+        filter = amarTakaSlice.debtFilter,
+        searchQuery = amarTakaSlice.debtSearchQuery,
+      )
+    val shopOverview =
+      MoneyManagerEngine.computeShopOverview(
+        shops = amarTakaSlice.shops,
+        creditPurchases = amarTakaSlice.creditPurchases,
+        creditItems = amarTakaSlice.creditPurchaseItems,
+        shopPayments = amarTakaSlice.shopPayments,
+        expenses = effectiveAllExpenses,
+        wallets = effectiveWallets,
+        currentPeriod = selectedPeriod,
+        todayIso = filter.todayIso,
+        searchQuery = amarTakaSlice.shopSearchQuery,
+        language = securitySlice.language,
+      )
+    val homePeriodCreditSpent = homePeriodExpenses.filter { it.isCreditPurchase }.sumOf { it.amount }
+    val homePeriodCashSpent = (homePeriodTotal - homePeriodCreditSpent).coerceAtLeast(0.0)
+    val selectedPeriodCreditSpent =
+      effectiveMonthlyExpenses.filter { it.isCreditPurchase }.sumOf { it.amount }
+    val selectedPeriodCashSpent = (monthlyTotal - selectedPeriodCreditSpent).coerceAtLeast(0.0)
+
     return ExpenseTrackerUiState(
       todayIso = filter.todayIso,
       selectedYearMonth = filter.selectedYearMonth,
@@ -3648,6 +4031,20 @@ class ExpenseTrackerViewModel(
       searchCriteria = periodSlice.searchCriteria,
       searchResults = searchResults,
       pendingUndoMergeConfirmation = periodSlice.pendingUndoMergeConfirmation,
+      walletOverview = walletOverview,
+      walletTransfers = amarTakaSlice.transfers,
+      lastUsedWalletId = amarTakaSlice.lastUsedWalletId,
+      savingsGoalSummaries = savingsGoalSummaries,
+      periodSavingsDeposited = periodSavingsDeposited,
+      debtOverview = debtOverview,
+      debtFilter = amarTakaSlice.debtFilter,
+      debtSearchQuery = amarTakaSlice.debtSearchQuery,
+      shopOverview = shopOverview,
+      shopSearchQuery = amarTakaSlice.shopSearchQuery,
+      homePeriodCreditSpent = homePeriodCreditSpent,
+      homePeriodCashSpent = homePeriodCashSpent,
+      selectedPeriodCreditSpent = selectedPeriodCreditSpent,
+      selectedPeriodCashSpent = selectedPeriodCashSpent,
     )
   }
 
@@ -3659,6 +4056,7 @@ class ExpenseTrackerViewModel(
     includeExpenseList: Boolean,
     periodIdOverride: Long? = null,
     includeReceiptPhotos: Boolean = false,
+    includeAmarTakaSummary: Boolean = false,
   ) {
     if (_pdfReportState.value is PdfReportUiState.Generating) return
     _pdfReportState.value = PdfReportUiState.Generating
@@ -3669,6 +4067,7 @@ class ExpenseTrackerViewModel(
         withContext(Dispatchers.IO) {
           runCatching {
             repository.ensureCategoriesSeeded()
+            repository.ensureDefaultWalletSeeded()
             val dbCategories = repository.getAllCategoriesSnapshot()
             val allCats =
               if (dbCategories.isEmpty()) latestResolvedCategories + latestResolvedIncomeCategories
@@ -3710,6 +4109,8 @@ class ExpenseTrackerViewModel(
             val monthlyTotal = monthExpenses.sumOf { it.amount }
             val monthlyNeeded = monthExpenses.filter { it.isNeeded }.sumOf { it.amount }
             val monthlyUnneeded = monthExpenses.filter { !it.isNeeded }.sumOf { it.amount }
+            val creditSpentTotal = monthExpenses.filter { it.isCreditPurchase }.sumOf { it.amount }
+            val cashSpentTotal = (monthlyTotal - creditSpentTotal).coerceAtLeast(0.0)
 
             val profile = preferencesRepository.userProfile.first()
             val budgets = repository.getAllBudgetsSnapshot()
@@ -3835,6 +4236,76 @@ class ExpenseTrackerViewModel(
                 PeriodAnalyticsEngine.formatPeriodRangeLabel(it.startDate, it.endDate, lang)
               } ?: ""
 
+            val allWallets = repository.getAllWalletsSnapshot()
+            val allTransfers = repository.getAllWalletTransfersSnapshot()
+            val allGoals = repository.getAllSavingsGoalsSnapshot()
+            val allGoalTxs = repository.getAllSavingsGoalTransactionsSnapshot()
+            val allDebts = repository.getAllDebtsSnapshot()
+            val allDebtPayments = repository.getAllDebtPaymentsSnapshot()
+            val allShops = repository.getAllShopsSnapshot()
+            val allCreditPurchases = repository.getAllCreditPurchasesSnapshot()
+            val allCreditItems = repository.getAllCreditPurchaseItemsSnapshot()
+            val allShopPayments = repository.getAllShopPaymentsSnapshot()
+
+            val periodGoalDeposited =
+              allGoalTxs
+                .filter { tx ->
+                  tx.txType == SavingsTxType.DEPOSIT &&
+                    if (targetPeriod != null) PeriodAnalyticsEngine.isDateInPeriod(tx.dateIso, targetPeriod)
+                    else BengaliFormatters.yearMonthFromDate(tx.dateIso) == yearMonth
+                }
+                .sumOf { it.amount }
+
+            val walletOverview =
+              if (includeAmarTakaSummary) {
+                MoneyManagerEngine.computeWalletOverview(
+                  wallets = allWallets,
+                  expenses = allExpenses,
+                  incomes = allIncomes,
+                  transfers = allTransfers,
+                  savingsTransactions = allGoalTxs,
+                  debts = allDebts,
+                  debtPayments = allDebtPayments,
+                  currentPeriod = targetPeriod,
+                  shopPayments = allShopPayments,
+                )
+              } else {
+                WalletOverviewSummary()
+              }
+            val goalSummaries =
+              if (includeAmarTakaSummary) {
+                MoneyManagerEngine.computeSavingsGoalSummaries(
+                  goals = allGoals,
+                  transactions = allGoalTxs,
+                  todayIso = todayIso,
+                  language = lang,
+                )
+              } else {
+                emptyList()
+              }
+            val debtOverview =
+              if (includeAmarTakaSummary) {
+                MoneyManagerEngine.computeDebtOverview(debts = allDebts, payments = allDebtPayments)
+              } else {
+                null
+              }
+            val shopOverview =
+              if (includeAmarTakaSummary) {
+                MoneyManagerEngine.computeShopOverview(
+                  shops = allShops,
+                  creditPurchases = allCreditPurchases,
+                  creditItems = allCreditItems,
+                  shopPayments = allShopPayments,
+                  expenses = allExpenses,
+                  wallets = allWallets,
+                  currentPeriod = targetPeriod,
+                  todayIso = todayIso,
+                  language = lang,
+                )
+              } else {
+                ShopOverviewSummary()
+              }
+
             MonthlyPdfGenerator.generate(
               context = appCtx,
               input =
@@ -3866,6 +4337,16 @@ class ExpenseTrackerViewModel(
                   fileKeyOverride =
                     targetPeriod?.let { "Period_${it.startDate}_${it.endDate ?: "open"}" },
                   includeReceiptPhotos = includeReceiptPhotos,
+                  periodSavingsGoalDeposited = periodGoalDeposited,
+                  includeAmarTakaSummary = includeAmarTakaSummary,
+                  walletBalances = walletOverview.activeSummaries,
+                  totalWalletBalance = walletOverview.totalBalance,
+                  savingsGoalSummaries = goalSummaries,
+                  debtOverview = debtOverview,
+                  creditSpentTotal = creditSpentTotal,
+                  cashSpentTotal = cashSpentTotal,
+                  shopSummaries = shopOverview.activeSummaries,
+                  totalShopOwed = shopOverview.totalOwed,
                 ),
             )
           }
@@ -3940,6 +4421,663 @@ class ExpenseTrackerViewModel(
 
   fun notifySnackbarMessage(message: String) {
     _snackbarMessages.tryEmit(message)
+  }
+
+  // ==================== Amar Taka: Wallets, Savings Goals, Debts & Shop Credit ====================
+
+  fun saveWallet(
+    editingId: Long?,
+    name: String,
+    iconKey: String,
+    colorHex: Long,
+    type: WalletType,
+    openingBalance: Double,
+    lowBalanceAlertEnabled: Boolean,
+    lowBalanceThreshold: Double?,
+  ) {
+    if (name.isBlank()) return
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) {
+        val existing = editingId?.let { id -> repository.getAllWalletsSnapshot().firstOrNull { it.id == id } }
+        repository.saveWallet(
+          WalletEntity(
+            id = existing?.id ?: 0L,
+            name = name.trim(),
+            iconKey = iconKey.ifBlank { type.defaultIconKey },
+            colorHex = colorHex,
+            type = type.key,
+            openingBalance = openingBalance,
+            sortOrder = existing?.sortOrder ?: 0,
+            isArchived = existing?.isArchived ?: false,
+            isDefault = existing?.isDefault ?: false,
+            lowBalanceAlertEnabled = lowBalanceAlertEnabled,
+            lowBalanceThreshold = if (lowBalanceAlertEnabled) lowBalanceThreshold?.takeIf { it > 0.0 } else null,
+            createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+          )
+        )
+        appContext?.let { ctx ->
+          RecurringExecutionCoordinator.evaluateAmarTakaNotifications(ctx)
+        }
+      }
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) {
+          if (editingId == null) "Wallet added" else "Wallet updated"
+        } else {
+          if (editingId == null) "নতুন ওয়ালেট যোগ হয়েছে" else "ওয়ালেট আপডেট হয়েছে"
+        }
+      )
+    }
+  }
+
+  fun setWalletArchived(walletId: Long, archived: Boolean) {
+    viewModelScope.launch(safeExceptionHandler) {
+      val ok = withContext(Dispatchers.IO) { repository.setWalletArchived(walletId, archived) }
+      if (!ok) {
+        _snackbarMessages.tryEmit(
+          if (latestLanguage == AppLanguage.ENGLISH) "Keep at least one active wallet"
+          else "অন্তত একটি সক্রিয় ওয়ালেট রাখতে হবে"
+        )
+      }
+    }
+  }
+
+  fun reorderWallets(orderedIds: List<Long>) {
+    if (orderedIds.isEmpty()) return
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) { repository.reorderWallets(orderedIds) }
+    }
+  }
+
+  fun saveWalletTransfer(
+    editingId: Long = 0L,
+    fromWalletId: Long,
+    toWalletId: Long,
+    amount: Double,
+    fee: Double,
+    dateIso: String,
+    note: String,
+  ) {
+    if (fromWalletId == toWalletId || !amount.isFinite() || amount <= 0.0) return
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) {
+        repository.saveWalletTransferTransaction(
+          editingId = editingId,
+          fromWalletId = fromWalletId,
+          toWalletId = toWalletId,
+          amount = amount,
+          fee = fee.coerceAtLeast(0.0),
+          dateIso = dateIso,
+          note = note,
+        )
+        appContext?.let { ctx ->
+          RecurringExecutionCoordinator.evaluateAmarTakaNotifications(ctx)
+        }
+      }
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "Transfer completed"
+        else "ওয়ালেট ট্রান্সফার সম্পন্ন হয়েছে"
+      )
+    }
+  }
+
+  fun deleteWalletTransfer(transferId: Long) {
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) {
+        repository.deleteWalletTransferTransaction(transferId)
+        appContext?.let { ctx ->
+          RecurringExecutionCoordinator.evaluateAmarTakaNotifications(ctx)
+        }
+      }
+    }
+  }
+
+  suspend fun buildWalletLedger(walletId: Long): List<WalletLedgerItem> =
+    withContext(Dispatchers.Default) {
+      val wallets = repository.getAllWalletsSnapshot()
+      val expenses = repository.getAllExpensesSnapshot()
+      val incomes = repository.getAllIncomesSnapshot()
+      val transfers = repository.getAllWalletTransfersSnapshot()
+      val goals = repository.getAllSavingsGoalsSnapshot()
+      val goalTxs = repository.getAllSavingsGoalTransactionsSnapshot()
+      val debts = repository.getAllDebtsSnapshot()
+      val debtPayments = repository.getAllDebtPaymentsSnapshot()
+      val shops = repository.getAllShopsSnapshot()
+      val shopPayments = repository.getAllShopPaymentsSnapshot()
+      MoneyManagerEngine.buildWalletLedger(
+        walletId = walletId,
+        wallets = wallets,
+        expenses = expenses,
+        incomes = incomes,
+        transfers = transfers,
+        savingsGoals = goals,
+        savingsTransactions = goalTxs,
+        debts = debts,
+        debtPayments = debtPayments,
+        language = latestLanguage,
+        shops = shops,
+        shopPayments = shopPayments,
+      )
+    }
+
+  fun saveSavingsGoal(
+    editingId: Long?,
+    name: String,
+    iconKey: String,
+    colorHex: Long,
+    targetAmount: Double,
+    startingAmount: Double,
+    targetDateIso: String?,
+    monthlyReminderEnabled: Boolean,
+    monthlyReminderDay: Int,
+  ) {
+    if (name.isBlank() || !targetAmount.isFinite() || targetAmount <= 0.0) return
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) {
+        val existing = editingId?.let { id -> repository.getAllSavingsGoalsSnapshot().firstOrNull { it.id == id } }
+        repository.saveSavingsGoal(
+          SavingsGoalEntity(
+            id = existing?.id ?: 0L,
+            name = name.trim(),
+            iconKey = iconKey.ifBlank { "savings" },
+            colorHex = colorHex,
+            targetAmount = targetAmount,
+            startingAmount = startingAmount.coerceAtLeast(0.0),
+            targetDateIso = targetDateIso?.trim()?.takeIf { it.length == 10 },
+            monthlyReminderEnabled = monthlyReminderEnabled,
+            monthlyReminderDay = monthlyReminderDay.coerceIn(1, 28),
+            lastRemindedMonth = existing?.lastRemindedMonth,
+            isCompleted = existing?.isCompleted ?: false,
+            isArchived = existing?.isArchived ?: false,
+            createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+          )
+        )
+      }
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) {
+          if (editingId == null) "Savings goal created" else "Savings goal updated"
+        } else {
+          if (editingId == null) "সঞ্চয় লক্ষ্য যোগ হয়েছে" else "সঞ্চয় লক্ষ্য আপডেট হয়েছে"
+        }
+      )
+    }
+  }
+
+  fun setSavingsGoalCompleted(goalId: Long, completed: Boolean) {
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) { repository.setSavingsGoalCompleted(goalId, completed) }
+    }
+  }
+
+  fun setSavingsGoalArchived(goalId: Long, archived: Boolean) {
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) { repository.setSavingsGoalArchived(goalId, archived) }
+    }
+  }
+
+  fun deleteSavingsGoal(goalId: Long) {
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) { repository.deleteSavingsGoalTransaction(goalId) }
+    }
+  }
+
+  fun saveSavingsTransaction(
+    goalId: Long,
+    txType: SavingsTxType,
+    walletId: Long,
+    amount: Double,
+    dateIso: String,
+    note: String,
+    editingTxId: Long = 0L,
+  ) {
+    if (!amount.isFinite() || amount <= 0.0) return
+    val resolvedWalletId = walletId.takeIf { it > 0L } ?: WalletEntity.DEFAULT_WALLET_ID
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) {
+        repository.saveSavingsTransaction(
+          SavingsGoalTransactionEntity(
+            id = editingTxId,
+            goalId = goalId,
+            walletId = resolvedWalletId,
+            type = txType.key,
+            amount = amount,
+            dateIso = dateIso,
+            note = note.trim(),
+          )
+        )
+        preferencesRepository.setLastUsedWalletId(resolvedWalletId)
+        appContext?.let { ctx ->
+          RecurringExecutionCoordinator.evaluateAmarTakaNotifications(ctx)
+        }
+      }
+      val amtStr = BengaliFormatters.formatTaka(amount, language = latestLanguage)
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) {
+          if (txType == SavingsTxType.DEPOSIT) "Saved $amtStr to goal" else "Withdrew $amtStr from goal"
+        } else {
+          if (txType == SavingsTxType.DEPOSIT) "লক্ষ্যে $amtStr জমা হয়েছে" else "লক্ষ্য থেকে $amtStr তোলা হয়েছে"
+        }
+      )
+    }
+  }
+
+  fun deleteSavingsTransaction(txId: Long) {
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) {
+        repository.deleteSavingsTransaction(txId)
+        appContext?.let { ctx ->
+          RecurringExecutionCoordinator.evaluateAmarTakaNotifications(ctx)
+        }
+      }
+    }
+  }
+
+  fun setDebtFilter(filter: DebtFilter) {
+    debtFilterFlow.value = filter
+  }
+
+  fun setDebtSearchQuery(query: String) {
+    debtSearchQueryFlow.value = query
+  }
+
+  fun saveDebt(
+    editingId: Long?,
+    debtType: DebtType,
+    personName: String,
+    amount: Double,
+    walletId: Long,
+    dateIso: String,
+    dueDateIso: String?,
+    note: String,
+    photos: List<ReceiptPhotoAttachment>,
+  ) {
+    if (personName.isBlank() || !amount.isFinite() || amount <= 0.0) return
+    val resolvedWalletId = walletId.takeIf { it > 0L } ?: WalletEntity.DEFAULT_WALLET_ID
+    val safePhotos = photos.take(ReceiptPhotoStorage.MAX_PHOTOS_PER_EXPENSE)
+    val photosJson = ReceiptPhotoAttachmentCodec.encodeList(safePhotos)
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) {
+        val existing = editingId?.let { id -> repository.getAllDebtsSnapshot().firstOrNull { it.id == id } }
+        val previousPhotos = existing?.photos.orEmpty()
+        repository.saveDebt(
+          DebtEntity(
+            id = existing?.id ?: 0L,
+            type = debtType.key,
+            personName = personName.trim(),
+            amount = amount,
+            walletId = resolvedWalletId,
+            dateIso = dateIso,
+            dueDateIso = dueDateIso?.trim()?.takeIf { it.length == 10 },
+            note = note.trim(),
+            photosJson = photosJson,
+            isSettled = existing?.isSettled ?: false,
+            snoozedUntilDateIso =
+              if (existing?.dueDateIso == dueDateIso) existing?.snoozedUntilDateIso else null,
+            lastRemindedKey =
+              if (existing?.dueDateIso == dueDateIso) existing?.lastRemindedKey else null,
+            createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+          )
+        )
+        val keptKeys = safePhotos.map { it.fileName.ifBlank { it.photoPath } }.toSet()
+        val removed = previousPhotos.filter { it.fileName.ifBlank { it.photoPath } !in keptKeys }
+        if (removed.isNotEmpty()) {
+          ReceiptPhotoStorage.deleteAttachments(removed)
+        }
+        refreshReceiptPhotosStorageBytes()
+        preferencesRepository.setLastUsedWalletId(resolvedWalletId)
+        appContext?.let { ctx ->
+          RecurringExecutionCoordinator.evaluateAmarTakaNotifications(ctx)
+        }
+      }
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) {
+          if (editingId == null) "Debt record saved" else "Debt record updated"
+        } else {
+          if (editingId == null) "ধার-দেনার হিসাব সেভ হয়েছে" else "ধার-দেনার হিসাব আপডেট হয়েছে"
+        }
+      )
+    }
+  }
+
+  fun deleteDebt(debtId: Long) {
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) {
+        val photos = repository.deleteDebtTransaction(debtId)
+        if (photos.isNotEmpty()) {
+          ReceiptPhotoStorage.deleteAttachments(photos)
+          refreshReceiptPhotosStorageBytes()
+        }
+        appContext?.let { ctx ->
+          ReminderNotificationHelper.cancelDebtReminderNotification(ctx, debtId)
+          RecurringExecutionCoordinator.evaluateAmarTakaNotifications(ctx)
+        }
+      }
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "Debt record deleted"
+        else "হিসাব মুছে ফেলা হয়েছে"
+      )
+    }
+  }
+
+  fun saveDebtRepayment(
+    debtId: Long,
+    walletId: Long,
+    amount: Double,
+    dateIso: String,
+    note: String,
+    editingPaymentId: Long = 0L,
+  ) {
+    if (!amount.isFinite() || amount <= 0.0) return
+    val resolvedWalletId = walletId.takeIf { it > 0L } ?: WalletEntity.DEFAULT_WALLET_ID
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) {
+        repository.saveDebtPaymentTransaction(
+          DebtPaymentEntity(
+            id = editingPaymentId,
+            debtId = debtId,
+            walletId = resolvedWalletId,
+            amount = amount,
+            dateIso = dateIso,
+            note = note.trim(),
+          )
+        )
+        preferencesRepository.setLastUsedWalletId(resolvedWalletId)
+        appContext?.let { ctx ->
+          ReminderNotificationHelper.cancelDebtReminderNotification(ctx, debtId)
+          RecurringExecutionCoordinator.evaluateAmarTakaNotifications(ctx)
+        }
+      }
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "Repayment recorded"
+        else "পরিশোধ সংরক্ষিত হয়েছে"
+      )
+    }
+  }
+
+  fun deleteDebtPayment(paymentId: Long) {
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) {
+        repository.deleteDebtPaymentTransaction(paymentId)
+        appContext?.let { ctx ->
+          RecurringExecutionCoordinator.evaluateAmarTakaNotifications(ctx)
+        }
+      }
+    }
+  }
+
+  fun formatDebtShareText(group: com.example.util.PersonDebtGroup): String =
+    MoneyManagerEngine.formatPersonDebtShareText(group, latestLanguage)
+
+  // ==================== Shop Credit Ledger Actions (দোকান বাকি খাতা) ====================
+
+  fun setShopSearchQuery(query: String) {
+    shopSearchQueryFlow.value = query
+  }
+
+  fun saveShop(
+    editingId: Long?,
+    name: String,
+    type: ShopType,
+    phone: String,
+    creditLimit: Double?,
+    dueDateIso: String?,
+    notes: String,
+    photos: List<ReceiptPhotoAttachment> = emptyList(),
+    onSaved: (Long) -> Unit = {},
+  ) {
+    if (name.isBlank()) return
+    val safePhotos = photos.take(ReceiptPhotoStorage.MAX_PHOTOS_PER_EXPENSE)
+    val photosJson = ReceiptPhotoAttachmentCodec.encodeList(safePhotos)
+    viewModelScope.launch(safeExceptionHandler) {
+      val savedId =
+        withContext(Dispatchers.IO) {
+          val existing = editingId?.let { repository.getShopById(it) }
+          val previousPhotos = existing?.photos.orEmpty()
+          val cleanDue = dueDateIso?.trim()?.takeIf { it.length == 10 }
+          val id =
+            repository.saveShop(
+              ShopEntity(
+                id = existing?.id ?: 0L,
+                name = name.trim(),
+                type = type.key,
+                phone = phone.trim(),
+                creditLimit = creditLimit?.takeIf { it > 0.0 },
+                notes = notes.trim(),
+                dueDateIso = cleanDue,
+                photosJson = photosJson,
+                isArchived = existing?.isArchived ?: false,
+                snoozedUntilDateIso =
+                  if (existing?.dueDateIso == cleanDue) existing?.snoozedUntilDateIso else null,
+                lastRemindedKey =
+                  if (existing?.dueDateIso == cleanDue) existing?.lastRemindedKey else null,
+                createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+              )
+            )
+          val keptKeys = safePhotos.map { it.fileName.ifBlank { it.photoPath } }.toSet()
+          val removed = previousPhotos.filter { it.fileName.ifBlank { it.photoPath } !in keptKeys }
+          if (removed.isNotEmpty()) {
+            ReceiptPhotoStorage.deleteAttachments(removed)
+          }
+          refreshReceiptPhotosStorageBytes()
+          appContext?.let { ctx ->
+            RecurringExecutionCoordinator.evaluateAmarTakaNotifications(ctx)
+          }
+          id
+        }
+      onSaved(savedId)
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) {
+          if (editingId == null) "Shop added" else "Shop updated"
+        } else {
+          if (editingId == null) "দোকান যোগ হয়েছে" else "দোকানের তথ্য আপডেট হয়েছে"
+        }
+      )
+    }
+  }
+
+  fun setShopArchived(shopId: Long, archived: Boolean) {
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) {
+        repository.setShopArchived(shopId, archived)
+        appContext?.let { ctx ->
+          RecurringExecutionCoordinator.evaluateAmarTakaNotifications(ctx)
+        }
+      }
+    }
+  }
+
+  fun deleteShop(shopId: Long) {
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) {
+        val photos = repository.deleteShopTransaction(shopId)
+        if (photos.isNotEmpty()) {
+          ReceiptPhotoStorage.deleteAttachments(photos)
+          refreshReceiptPhotosStorageBytes()
+        }
+        appContext?.let { ctx ->
+          ReminderNotificationHelper.cancelShopReminderNotification(ctx, shopId)
+          RecurringExecutionCoordinator.evaluateAmarTakaNotifications(ctx)
+        }
+      }
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "Shop deleted"
+        else "দোকান মুছে ফেলা হয়েছে"
+      )
+    }
+  }
+
+  fun saveShopPayment(
+    shopId: Long,
+    walletId: Long,
+    amount: Double,
+    dateIso: String,
+    note: String,
+    editingPaymentId: Long = 0L,
+    onValidationError: (String) -> Unit = {},
+    onSuccess: () -> Unit = {},
+  ) {
+    if (!amount.isFinite() || amount <= 0.0) return
+    val resolvedWalletId = walletId.takeIf { it > 0L } ?: WalletEntity.DEFAULT_WALLET_ID
+    viewModelScope.launch(safeExceptionHandler) {
+      val result =
+        withContext(Dispatchers.IO) {
+          runCatching {
+            repository.saveShopPaymentTransaction(
+              ShopPaymentEntity(
+                id = editingPaymentId,
+                shopId = shopId,
+                walletId = resolvedWalletId,
+                amount = amount,
+                dateIso = dateIso,
+                note = note.trim(),
+              )
+            )
+            preferencesRepository.setLastUsedWalletId(resolvedWalletId)
+            appContext?.let { ctx ->
+              ReminderNotificationHelper.cancelShopReminderNotification(ctx, shopId)
+              RecurringExecutionCoordinator.evaluateAmarTakaNotifications(ctx)
+            }
+          }
+        }
+      result
+        .onSuccess {
+          val amtStr = BengaliFormatters.formatTaka(amount, language = latestLanguage)
+          _snackbarMessages.tryEmit(
+            if (latestLanguage == AppLanguage.ENGLISH) "Payment saved ($amtStr)"
+            else "পরিশোধ সংরক্ষিত হয়েছে ($amtStr)"
+          )
+          onSuccess()
+        }
+        .onFailure { err ->
+          val msg =
+            err.message?.takeIf { it.isNotBlank() }
+              ?: if (latestLanguage == AppLanguage.ENGLISH) "Payment exceeds remaining owed"
+              else "বাকির চেয়ে বেশি পরিশোধ করা যাবে না"
+          onValidationError(msg)
+        }
+    }
+  }
+
+  fun deleteShopPayment(paymentId: Long) {
+    viewModelScope.launch(safeExceptionHandler) {
+      withContext(Dispatchers.IO) {
+        repository.deleteShopPaymentTransaction(paymentId)
+        appContext?.let { ctx ->
+          RecurringExecutionCoordinator.evaluateAmarTakaNotifications(ctx)
+        }
+      }
+      _snackbarMessages.tryEmit(
+        if (latestLanguage == AppLanguage.ENGLISH) "Payment deleted"
+        else "পরিশোধের এন্ট্রি মুছে ফেলা হয়েছে"
+      )
+    }
+  }
+
+  fun payMultipleShopsBatch(
+    items: List<Triple<Long, Long, Double>>,
+    dateIso: String,
+    note: String = "",
+    onValidationError: (String) -> Unit = {},
+    onSuccess: () -> Unit = {},
+  ) {
+    val valid = items.filter { it.third > 0.0 }
+    if (valid.isEmpty()) return
+    viewModelScope.launch(safeExceptionHandler) {
+      val result =
+        withContext(Dispatchers.IO) {
+          runCatching {
+            val count = repository.payMultipleShopsBatchTransaction(valid, dateIso, note)
+            valid.forEach { (shopId, _, _) ->
+              appContext?.let { ctx ->
+                ReminderNotificationHelper.cancelShopReminderNotification(ctx, shopId)
+              }
+            }
+            val openPeriod = repository.getOpenPeriodSnapshot()
+            val salaryDay = preferencesRepository.expectedSalaryDay.first()
+            val (_, cycleKey) =
+              MoneyManagerEngine.buildAfterSalaryShopCycleKey(
+                openPeriod = openPeriod,
+                expectedSalaryDay = salaryDay,
+                todayIso = BengaliFormatters.currentDateIso(),
+              )
+            if (cycleKey != null) {
+              preferencesRepository.markSalaryShopReminderAcknowledged(cycleKey)
+            }
+            appContext?.let { ctx ->
+              ReminderNotificationHelper.cancelSalaryShopReminderNotification(ctx)
+              RecurringExecutionCoordinator.evaluateAmarTakaNotifications(ctx)
+            }
+            count
+          }
+        }
+      result
+        .onSuccess { count ->
+          val countStr = BengaliFormatters.formatInt(count, latestLanguage)
+          _snackbarMessages.tryEmit(
+            if (latestLanguage == AppLanguage.ENGLISH) "Paid $countStr shop(s)"
+            else "${countStr}টি দোকানের বাকি পরিশোধ হয়েছে"
+          )
+          onSuccess()
+        }
+        .onFailure { err ->
+          onValidationError(
+            err.message
+              ?: if (latestLanguage == AppLanguage.ENGLISH) "Could not complete batch payment"
+              else "বাকি পরিশোধ করা যায়নি"
+          )
+        }
+    }
+  }
+
+  fun formatShopShareText(summary: ShopSummary): String =
+    MoneyManagerEngine.formatShopStatementShareText(
+      summary = summary,
+      periodLabel = latestSelectedPeriod.let {
+        PeriodAnalyticsEngine.formatPeriodRangeLabel(it.startDate, it.endDate, latestLanguage)
+      },
+      language = latestLanguage,
+    )
+
+  fun generateShopStatementPdf(context: Context, summary: ShopSummary) {
+    if (_shopStatementPdfState.value is PdfReportUiState.Generating) return
+    _shopStatementPdfState.value = PdfReportUiState.Generating
+    val appCtx = context.applicationContext
+    val lang = latestLanguage
+    viewModelScope.launch(safeExceptionHandler) {
+      val result =
+        withContext(Dispatchers.IO) {
+          runCatching {
+            val profile = preferencesRepository.userProfile.first()
+            val periodLabel =
+              PeriodAnalyticsEngine.formatPeriodRangeLabel(
+                latestSelectedPeriod.startDate,
+                latestSelectedPeriod.endDate,
+                lang,
+              )
+            MonthlyPdfGenerator.generateShopStatementPdf(
+              context = appCtx,
+              summary = summary,
+              periodLabel = periodLabel,
+              profileName = profile.name,
+              generatedDateIso = BengaliFormatters.currentDateIso(),
+              language = lang,
+            )
+          }
+        }
+      result
+        .onSuccess { _shopStatementPdfState.value = PdfReportUiState.Ready(it) }
+        .onFailure { err ->
+          _shopStatementPdfState.value =
+            PdfReportUiState.Error(
+              err.message
+                ?: if (lang == AppLanguage.ENGLISH) "Could not generate shop statement PDF"
+                else "দোকানের PDF হিসাব তৈরি করা যায়নি"
+            )
+        }
+    }
+  }
+
+  fun resetShopStatementPdfState() {
+    _shopStatementPdfState.value = PdfReportUiState.Idle
   }
 
   // ==================== To-do Tasks & Reminders ====================
@@ -4300,6 +5438,37 @@ class ExpenseTrackerViewModel(
     val recentPlaces: List<String>,
     val recentItemNames: List<String>,
     val categories: List<CategoryEntity>,
+  )
+
+  private data class DebtsRawSlice(
+    val debts: List<DebtEntity>,
+    val payments: List<DebtPaymentEntity>,
+    val filter: DebtFilter,
+    val query: String,
+  )
+
+  private data class ShopsRawSlice(
+    val shops: List<ShopEntity>,
+    val purchases: List<CreditPurchaseEntity>,
+    val items: List<CreditPurchaseItemEntity>,
+    val payments: List<ShopPaymentEntity>,
+  )
+
+  private data class AmarTakaAndShopsSlice(
+    val wallets: List<WalletEntity>,
+    val transfers: List<WalletTransferEntity>,
+    val savingsGoals: List<SavingsGoalEntity>,
+    val savingsTransactions: List<SavingsGoalTransactionEntity>,
+    val debts: List<DebtEntity>,
+    val debtPayments: List<DebtPaymentEntity>,
+    val debtFilter: DebtFilter,
+    val debtSearchQuery: String,
+    val shops: List<ShopEntity>,
+    val creditPurchases: List<CreditPurchaseEntity>,
+    val creditPurchaseItems: List<CreditPurchaseItemEntity>,
+    val shopPayments: List<ShopPaymentEntity>,
+    val lastUsedWalletId: Long,
+    val shopSearchQuery: String,
   )
 
   private sealed interface DraftOverrideSlot {

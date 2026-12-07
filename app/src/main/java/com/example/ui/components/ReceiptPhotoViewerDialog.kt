@@ -57,7 +57,7 @@ import com.example.util.ReceiptPhotoStorage
 fun ReceiptPhotoViewerDialog(
   attachment: ReceiptPhotoAttachment,
   onDismiss: () -> Unit,
-  onDelete: () -> Unit,
+  onDelete: (() -> Unit)? = null,
   onSuppressNextAutoLock: () -> Unit = {},
 ) {
   val context = LocalContext.current
@@ -204,22 +204,24 @@ fun ReceiptPhotoViewerDialog(
               )
             }
           }
-          IconButton(
-            onClick = { showDeleteConfirm = true },
-            modifier = Modifier.minimumInteractiveComponentSize().testTag("receipt_viewer_delete"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.DeleteOutline,
-              contentDescription = strings.deleteAction,
-              tint = Color(0xFFFF8A80),
-            )
+          if (onDelete != null) {
+            IconButton(
+              onClick = { showDeleteConfirm = true },
+              modifier = Modifier.minimumInteractiveComponentSize().testTag("receipt_viewer_delete"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.DeleteOutline,
+                contentDescription = strings.deleteAction,
+                tint = Color(0xFFFF8A80),
+              )
+            }
           }
         }
       }
     }
   }
 
-  if (showDeleteConfirm) {
+  if (showDeleteConfirm && onDelete != null) {
     AlertDialog(
       onDismissRequest = { showDeleteConfirm = false },
       title = { Text(strings.receiptPhotoDeleteConfirmTitle) },

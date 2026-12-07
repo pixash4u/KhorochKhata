@@ -52,6 +52,7 @@ fun ExpenseRowCard(
   asGroupedRow: Boolean = false,
   showDivider: Boolean = false,
   hideBalance: Boolean = false,
+  shopName: String? = null,
 ) {
   val category =
     CategoryCatalog.resolveForExpense(expense.categoryId, expense.category, categories)
@@ -71,6 +72,9 @@ fun ExpenseRowCard(
   val subtitleParts = buildList {
     add(category.label(lang))
     add(necessityText)
+    if (!shopName.isNullOrBlank()) {
+      add(shopName)
+    }
     if (showFullDate) {
       add(BengaliFormatters.formatBengaliShortDate(expense.dateIso, lang))
     }
@@ -126,6 +130,22 @@ fun ExpenseRowCard(
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f, fill = false),
             )
+            if (expense.isCreditPurchase) {
+              val semantic = com.example.ui.theme.LocalSemanticColors.current
+              Surface(
+                color = semantic.warningContainer,
+                shape = CircleShape,
+                modifier = Modifier.testTag("credit_badge_${expense.id}"),
+              ) {
+                Text(
+                  text = strings.onCreditBadgeLabel,
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = semantic.warningContent,
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+              }
+            }
             if (expense.isAutoCreated) {
               Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,

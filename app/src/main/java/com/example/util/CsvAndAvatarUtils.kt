@@ -8,8 +8,19 @@ import android.util.Base64
 import com.example.data.CategoryCatalog
 import com.example.data.CategoryItem
 import com.example.data.CustomCategoryConfig
+import com.example.data.DebtEntity
+import com.example.data.DebtPaymentEntity
+import com.example.data.DebtType
 import com.example.data.ExpenseEntity
 import com.example.data.IncomeEntity
+import com.example.data.SavingsGoalEntity
+import com.example.data.SavingsGoalTransactionEntity
+import com.example.data.SavingsTxType
+import com.example.data.ShopEntity
+import com.example.data.ShopPaymentEntity
+import com.example.data.CreditPurchaseEntity
+import com.example.data.WalletEntity
+import com.example.data.WalletTransferEntity
 import com.example.ui.theme.AppLanguage
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -22,6 +33,15 @@ object CsvExporter {
     language: AppLanguage,
     customCategories: List<CustomCategoryConfig> = emptyList(),
     incomes: List<IncomeEntity> = emptyList(),
+    wallets: List<WalletEntity> = emptyList(),
+    transfers: List<WalletTransferEntity> = emptyList(),
+    savingsGoals: List<SavingsGoalEntity> = emptyList(),
+    savingsTransactions: List<SavingsGoalTransactionEntity> = emptyList(),
+    debts: List<DebtEntity> = emptyList(),
+    debtPayments: List<DebtPaymentEntity> = emptyList(),
+    shops: List<ShopEntity> = emptyList(),
+    creditPurchases: List<CreditPurchaseEntity> = emptyList(),
+    shopPayments: List<ShopPaymentEntity> = emptyList(),
   ): String {
     return exportExpensesToCsv(
       expenses = expenses,
@@ -29,6 +49,15 @@ object CsvExporter {
       categories = CategoryCatalog.resolveAll(customCategories) +
         CategoryCatalog.defaultIncomeEntities().map { CategoryCatalog.fromEntity(it) },
       incomes = incomes,
+      wallets = wallets,
+      transfers = transfers,
+      savingsGoals = savingsGoals,
+      savingsTransactions = savingsTransactions,
+      debts = debts,
+      debtPayments = debtPayments,
+      shops = shops,
+      creditPurchases = creditPurchases,
+      shopPayments = shopPayments,
     )
   }
 
@@ -38,13 +67,30 @@ object CsvExporter {
     language: AppLanguage,
     categories: List<CategoryItem>,
     incomes: List<IncomeEntity> = emptyList(),
+    wallets: List<WalletEntity> = emptyList(),
+    transfers: List<WalletTransferEntity> = emptyList(),
+    savingsGoals: List<SavingsGoalEntity> = emptyList(),
+    savingsTransactions: List<SavingsGoalTransactionEntity> = emptyList(),
+    debts: List<DebtEntity> = emptyList(),
+    debtPayments: List<DebtPaymentEntity> = emptyList(),
+    shops: List<ShopEntity> = emptyList(),
+    creditPurchases: List<CreditPurchaseEntity> = emptyList(),
+    shopPayments: List<ShopPaymentEntity> = emptyList(),
   ): String {
+    val walletNames = wallets.associate { it.id to it.name }
+    val defaultWalletName =
+      wallets.firstOrNull { it.id == WalletEntity.DEFAULT_WALLET_ID }?.name
+        ?: if (language == AppLanguage.ENGLISH) "Cash" else "নগদ"
+
+    fun formatNum(value: Double): String =
+      if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
+
     val sb = StringBuilder()
     sb.append('\uFEFF')
     if (language == AppLanguage.ENGLISH) {
-      sb.appendLine("Date,Expense Name,Category,Place / Route,Type,Amount (BDT),Note")
+      sb.appendLine("Date,Expense Name,Category,Place / Route,Type,Amount (BDT),Note,Wallet,On Credit")
     } else {
-      sb.appendLine("তারিখ,খরচের নাম,ক্যাটাগরি,দোকান / জায়গা,ধরন,টাকা (৳),নোট")
+      sb.appendLine("তারিখ,খরচের নাম,ক্যাটাগরি,দোকান / জায়গা,ধরন,টাকা (৳),নোট,ওয়ালেট,বাকিতে")
     }
 
     expenses.forEach { exp ->
@@ -56,8 +102,13 @@ object CsvExporter {
         } else {
           if (exp.isNeeded) "প্রয়োজনীয়" else "অপ্রয়োজনীয়"
         }
-      val amountStr =
-        if (exp.amount % 1.0 == 0.0) exp.amount.toLong().toString() else exp.amount.toString()
+      val walletLabel = walletNames[exp.walletId] ?: defaultWalletName
+      val creditLabel =
+        if (exp.isCreditPurchase) {
+          if (language == AppLanguage.ENGLISH) "Credit" else "বাকিতে"
+        } else {
+          if (language == AppLanguage.ENGLISH) "Cash" else "নগদ"
+        }
 
       val row =
         listOf(
@@ -66,8 +117,10 @@ object CsvExporter {
             catLabel,
             exp.place,
             typeLabel,
-            amountStr,
+            formatNum(exp.amount),
             exp.note,
+            walletLabel,
+            creditLabel,
           )
           .joinToString(",") { escapeCsvCell(it) }
       sb.appendLine(row)
@@ -77,8 +130,7 @@ object CsvExporter {
       val catLabel =
         CategoryCatalog.resolveForIncome(inc.categoryId, inc.category, categories).label(language)
       val entryTypeLabel = if (language == AppLanguage.ENGLISH) "Income" else "আয়"
-      val amountStr =
-        if (inc.amount % 1.0 == 0.0) inc.amount.toLong().toString() else inc.amount.toString()
+      val walletLabel = walletNames[inc.walletId] ?: defaultWalletName
 
       val row =
         listOf(
@@ -87,11 +139,184 @@ object CsvExporter {
             catLabel,
             "",
             entryTypeLabel,
-            amountStr,
+            formatNum(inc.amount),
             inc.note,
+            walletLabel,
+            "",
           )
           .joinToString(",") { escapeCsvCell(it) }
       sb.appendLine(row)
+    }
+
+    if (transfers.isNotEmpty()) {
+      sb.appendLine()
+      if (language == AppLanguage.ENGLISH) {
+        sb.appendLine("--- Wallet Transfers ---")
+        sb.appendLine("Date,From Wallet,To Wallet,Amount (BDT),Fee (BDT),Note")
+      } else {
+        sb.appendLine("--- ওয়ালেট ট্রান্সফার ---")
+        sb.appendLine("তারিখ,যে ওয়ালেট থেকে,যে ওয়ালেটে,টাকা (৳),চার্জ/ফি (৳),নোট")
+      }
+      transfers.forEach { tr ->
+        val fromName = walletNames[tr.fromWalletId] ?: defaultWalletName
+        val toName = walletNames[tr.toWalletId] ?: defaultWalletName
+        sb.appendLine(
+          listOf(
+              tr.dateIso,
+              fromName,
+              toName,
+              formatNum(tr.amount),
+              formatNum(tr.fee),
+              tr.note,
+            )
+            .joinToString(",") { escapeCsvCell(it) }
+        )
+      }
+    }
+
+    if (savingsGoals.isNotEmpty() || savingsTransactions.isNotEmpty()) {
+      val goalNames = savingsGoals.associate { it.id to it.name }
+      sb.appendLine()
+      if (language == AppLanguage.ENGLISH) {
+        sb.appendLine("--- Savings Goals & Transactions ---")
+        sb.appendLine("Date,Goal,Type,Amount (BDT),Wallet,Target (BDT),Note")
+      } else {
+        sb.appendLine("--- সঞ্চয় লক্ষ্য ও লেনদেন ---")
+        sb.appendLine("তারিখ,লক্ষ্য,ধরন,টাকা (৳),ওয়ালেট,লক্ষ্যমাত্রা (৳),নোট")
+      }
+      val goalMap = savingsGoals.associateBy { it.id }
+      savingsTransactions.forEach { tx ->
+        val goal = goalMap[tx.goalId]
+        val kind =
+          if (tx.txType == SavingsTxType.DEPOSIT) {
+            if (language == AppLanguage.ENGLISH) "Deposit" else "জমা"
+          } else {
+            if (language == AppLanguage.ENGLISH) "Withdraw" else "তোলা"
+          }
+        sb.appendLine(
+          listOf(
+              tx.dateIso,
+              goalNames[tx.goalId] ?: "",
+              kind,
+              formatNum(tx.amount),
+              walletNames[tx.walletId] ?: defaultWalletName,
+              goal?.let { formatNum(it.targetAmount) } ?: "",
+              tx.note,
+            )
+            .joinToString(",") { escapeCsvCell(it) }
+        )
+      }
+    }
+
+    if (debts.isNotEmpty() || debtPayments.isNotEmpty()) {
+      sb.appendLine()
+      if (language == AppLanguage.ENGLISH) {
+        sb.appendLine("--- Debt Ledger ---")
+        sb.appendLine("Date,Person,Type,Amount (BDT),Wallet,Due Date,Settled,Note")
+      } else {
+        sb.appendLine("--- ধার-দেনা খাতা ---")
+        sb.appendLine("তারিখ,ব্যক্তি,ধরন,টাকা (৳),ওয়ালেট,পরিশোধের তারিখ,নিষ্পত্তি,নোট")
+      }
+      val debtMap = debts.associateBy { it.id }
+      debts.forEach { d ->
+        val kind =
+          if (d.debtType == DebtType.LENT) {
+            if (language == AppLanguage.ENGLISH) "Lent" else "আমি দিয়েছি"
+          } else {
+            if (language == AppLanguage.ENGLISH) "Borrowed" else "আমি নিয়েছি"
+          }
+        val settledLabel =
+          if (d.isSettled) {
+            if (language == AppLanguage.ENGLISH) "Settled" else "হ্যাঁ"
+          } else {
+            if (language == AppLanguage.ENGLISH) "Pending" else "বকেয়া"
+          }
+        sb.appendLine(
+          listOf(
+              d.dateIso,
+              d.personName,
+              kind,
+              formatNum(d.amount),
+              walletNames[d.walletId] ?: defaultWalletName,
+              d.dueDateIso.orEmpty(),
+              settledLabel,
+              d.note,
+            )
+            .joinToString(",") { escapeCsvCell(it) }
+        )
+      }
+      debtPayments.forEach { p ->
+        val parent = debtMap[p.debtId]
+        val kind = if (language == AppLanguage.ENGLISH) "Repayment" else "পরিশোধ"
+        sb.appendLine(
+          listOf(
+              p.dateIso,
+              parent?.personName.orEmpty(),
+              kind,
+              formatNum(p.amount),
+              walletNames[p.walletId] ?: defaultWalletName,
+              "",
+              "",
+              p.note,
+            )
+            .joinToString(",") { escapeCsvCell(it) }
+        )
+      }
+    }
+
+    if (shops.isNotEmpty() || creditPurchases.isNotEmpty() || shopPayments.isNotEmpty()) {
+      val shopMap = shops.associateBy { it.id }
+      val expenseMap = expenses.associateBy { it.id }
+      val purchasedByShop =
+        creditPurchases.groupBy { it.shopId }.mapValues { (_, list) ->
+          list.sumOf { expenseMap[it.expenseId]?.amount ?: 0.0 }
+        }
+      val paidByShop =
+        shopPayments.groupBy { it.shopId }.mapValues { (_, list) ->
+          list.sumOf { it.amount }
+        }
+      sb.appendLine()
+      if (language == AppLanguage.ENGLISH) {
+        sb.appendLine("--- Shop Credit Ledger ---")
+        sb.appendLine("Shop,Type,Entry,Date,Amount (BDT),Owed (BDT),Wallet,Note")
+      } else {
+        sb.appendLine("--- দোকান বাকি খাতা ---")
+        sb.appendLine("দোকান,ধরন,এন্ট্রি,তারিখ,টাকা (৳),মোট বাকি (৳),ওয়ালেট,নোট")
+      }
+      shops.forEach { s ->
+        val totalP = purchasedByShop[s.id] ?: 0.0
+        val totalPay = paidByShop[s.id] ?: 0.0
+        val owed = (totalP - totalPay).coerceAtLeast(0.0)
+        sb.appendLine(
+          listOf(
+              s.name,
+              s.shopTypeEnum.displayName(language == AppLanguage.ENGLISH),
+              if (language == AppLanguage.ENGLISH) "Shop Balance" else "দোকানের বাকি",
+              "",
+              formatNum(totalP),
+              formatNum(owed),
+              "",
+              s.notes,
+            )
+            .joinToString(",") { escapeCsvCell(it) }
+        )
+      }
+      shopPayments.forEach { sp ->
+        val shop = shopMap[sp.shopId]
+        sb.appendLine(
+          listOf(
+              shop?.name.orEmpty(),
+              shop?.shopTypeEnum?.displayName(language == AppLanguage.ENGLISH).orEmpty(),
+              if (language == AppLanguage.ENGLISH) "Payment" else "পরিশোধ",
+              sp.dateIso,
+              formatNum(sp.amount),
+              "",
+              walletNames[sp.walletId] ?: defaultWalletName,
+              sp.note,
+            )
+            .joinToString(",") { escapeCsvCell(it) }
+        )
+      }
     }
     return sb.toString()
   }

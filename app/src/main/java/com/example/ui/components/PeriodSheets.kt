@@ -237,6 +237,10 @@ fun ClosePeriodSheet(
   hideBalance: Boolean,
   onDismiss: () -> Unit,
   onConfirmClose: (closingDateIso: String, nextBudget: Double, carryOverRemaining: Boolean) -> Unit,
+  creditSpent: Double = 0.0,
+  cashSpent: Double = 0.0,
+  shopOverview: com.example.util.ShopOverviewSummary = com.example.util.ShopOverviewSummary(),
+  onNavigateToPayShops: () -> Unit = {},
 ) {
   val strings = LocalAppStrings.current
   val lang = LocalAppLanguage.current
@@ -368,6 +372,79 @@ fun ClosePeriodSheet(
               value = BengaliFormatters.formatTakaMasked(kotlin.math.abs(budgetRem), hideBalance, language = lang),
               valueColor = if (budgetRem >= 0.0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
             )
+          }
+          if (creditSpent > 0.0 || cashSpent > 0.0) {
+            val creditStr = BengaliFormatters.formatTakaMasked(creditSpent, hideBalance, language = lang)
+            val cashStr = BengaliFormatters.formatTakaMasked(cashSpent, hideBalance, language = lang)
+            Text(
+              text = String.format(strings.periodCreditCashSplitFormat, creditStr, cashStr),
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+
+      val owedShops =
+        remember(shopOverview.activeSummaries) {
+          shopOverview.activeSummaries.filter { it.owedAmount > 0.001 }
+        }
+      if (owedShops.isNotEmpty()) {
+        Surface(
+          shape = RoundedCornerShape(16.dp),
+          color = semantic.warningContainer.copy(alpha = 0.55f),
+          border = BorderStroke(1.dp, semantic.warningContent.copy(alpha = 0.3f)),
+          modifier = Modifier.fillMaxWidth().testTag("close_period_shop_owed_card"),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = strings.periodShopOwedSectionTitle,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = semantic.warningContent,
+              )
+              Text(
+                text =
+                  BengaliFormatters.formatTakaMasked(
+                    shopOverview.totalOwed,
+                    hideBalance,
+                    language = lang,
+                  ),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = semantic.warningContent,
+              )
+            }
+            owedShops.take(4).forEach { summary ->
+              SummaryMetricLine(
+                label = summary.shop.name,
+                value =
+                  BengaliFormatters.formatTakaMasked(
+                    summary.owedAmount,
+                    hideBalance,
+                    language = lang,
+                  ),
+                valueColor = MaterialTheme.colorScheme.onSurface,
+              )
+            }
+            OutlinedButton(
+              onClick = {
+                onDismiss()
+                onNavigateToPayShops()
+              },
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.fillMaxWidth().height(44.dp).testTag("close_period_pay_shops_button"),
+            ) {
+              Text(strings.payShopsAfterSalaryTitle, fontWeight = FontWeight.SemiBold)
+            }
           }
         }
       }

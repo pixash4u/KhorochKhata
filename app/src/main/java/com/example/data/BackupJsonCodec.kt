@@ -31,6 +31,17 @@ data class BackupPayload(
   val hasCompletedPeriodSetup: Boolean? = null,
   val expectedSalaryDay: Int? = null,
   val startWithBalanceHidden: Boolean? = null,
+  val wallets: List<WalletEntity> = emptyList(),
+  val walletTransfers: List<WalletTransferEntity> = emptyList(),
+  val savingsGoals: List<SavingsGoalEntity> = emptyList(),
+  val savingsGoalTransactions: List<SavingsGoalTransactionEntity> = emptyList(),
+  val debts: List<DebtEntity> = emptyList(),
+  val debtPayments: List<DebtPaymentEntity> = emptyList(),
+  val lastUsedWalletId: Long? = null,
+  val shops: List<ShopEntity> = emptyList(),
+  val creditPurchases: List<CreditPurchaseEntity> = emptyList(),
+  val creditPurchaseItems: List<CreditPurchaseItemEntity> = emptyList(),
+  val shopPayments: List<ShopPaymentEntity> = emptyList(),
 )
 
 object BackupJsonCodec {
@@ -54,10 +65,21 @@ object BackupJsonCodec {
     hasCompletedPeriodSetup: Boolean? = null,
     expectedSalaryDay: Int? = null,
     startWithBalanceHidden: Boolean? = null,
+    wallets: List<WalletEntity> = emptyList(),
+    walletTransfers: List<WalletTransferEntity> = emptyList(),
+    savingsGoals: List<SavingsGoalEntity> = emptyList(),
+    savingsGoalTransactions: List<SavingsGoalTransactionEntity> = emptyList(),
+    debts: List<DebtEntity> = emptyList(),
+    debtPayments: List<DebtPaymentEntity> = emptyList(),
+    lastUsedWalletId: Long? = null,
+    shops: List<ShopEntity> = emptyList(),
+    creditPurchases: List<CreditPurchaseEntity> = emptyList(),
+    creditPurchaseItems: List<CreditPurchaseItemEntity> = emptyList(),
+    shopPayments: List<ShopPaymentEntity> = emptyList(),
   ): String {
     val root = JSONObject()
     root.put("app", "khorochkhata")
-    root.put("version", 9)
+    root.put("version", 11)
     root.put("exportedDateIso", exportedDateIso)
     root.put("exportedAtMillis", System.currentTimeMillis())
 
@@ -112,6 +134,10 @@ object BackupJsonCodec {
           }
           if (!e.importBatchId.isNullOrBlank()) {
             put("importBatchId", e.importBatchId)
+          }
+          put("walletId", e.walletId)
+          if (e.isCreditPurchase) {
+            put("isCreditPurchase", true)
           }
         }
       )
@@ -226,6 +252,7 @@ object BackupJsonCodec {
           if (!inc.importBatchId.isNullOrBlank()) {
             put("importBatchId", inc.importBatchId)
           }
+          put("walletId", inc.walletId)
         }
       )
     }
@@ -253,6 +280,7 @@ object BackupJsonCodec {
           put("lastProcessedDateIso", rule.lastProcessedDateIso ?: JSONObject.NULL)
           put("lastRemindedDueDateIso", rule.lastRemindedDueDateIso ?: JSONObject.NULL)
           put("createdAt", rule.createdAt)
+          put("walletId", rule.walletId)
         }
       )
     }
@@ -296,6 +324,199 @@ object BackupJsonCodec {
     if (startWithBalanceHidden != null) {
       root.put("startWithBalanceHidden", startWithBalanceHidden)
     }
+    if (lastUsedWalletId != null && lastUsedWalletId > 0L) {
+      root.put("lastUsedWalletId", lastUsedWalletId)
+    }
+
+    val walletsArray = JSONArray()
+    wallets.forEach { w ->
+      walletsArray.put(
+        JSONObject().apply {
+          put("id", w.id)
+          put("name", w.name)
+          put("iconKey", w.iconKey)
+          put("colorHex", w.colorHex)
+          put("type", w.type)
+          put("openingBalance", w.openingBalance)
+          put("sortOrder", w.sortOrder)
+          put("isArchived", w.isArchived)
+          put("isDefault", w.isDefault)
+          put("lowBalanceAlertEnabled", w.lowBalanceAlertEnabled)
+          put("lowBalanceThreshold", w.lowBalanceThreshold ?: JSONObject.NULL)
+          put("createdAt", w.createdAt)
+        }
+      )
+    }
+    root.put("wallets", walletsArray)
+
+    val transfersArray = JSONArray()
+    walletTransfers.forEach { t ->
+      transfersArray.put(
+        JSONObject().apply {
+          put("id", t.id)
+          put("fromWalletId", t.fromWalletId)
+          put("toWalletId", t.toWalletId)
+          put("amount", t.amount)
+          put("fee", t.fee)
+          put("feeExpenseId", t.feeExpenseId ?: JSONObject.NULL)
+          put("dateIso", t.dateIso)
+          put("note", t.note)
+          put("createdAt", t.createdAt)
+        }
+      )
+    }
+    root.put("walletTransfers", transfersArray)
+
+    val savingsGoalsArray = JSONArray()
+    savingsGoals.forEach { g ->
+      savingsGoalsArray.put(
+        JSONObject().apply {
+          put("id", g.id)
+          put("name", g.name)
+          put("iconKey", g.iconKey)
+          put("colorHex", g.colorHex)
+          put("targetAmount", g.targetAmount)
+          put("startingAmount", g.startingAmount)
+          put("targetDateIso", g.targetDateIso ?: JSONObject.NULL)
+          put("monthlyReminderEnabled", g.monthlyReminderEnabled)
+          put("monthlyReminderDay", g.monthlyReminderDay)
+          put("lastRemindedMonth", g.lastRemindedMonth ?: JSONObject.NULL)
+          put("isCompleted", g.isCompleted)
+          put("isArchived", g.isArchived)
+          put("createdAt", g.createdAt)
+        }
+      )
+    }
+    root.put("savingsGoals", savingsGoalsArray)
+
+    val savingsTxArray = JSONArray()
+    savingsGoalTransactions.forEach { tx ->
+      savingsTxArray.put(
+        JSONObject().apply {
+          put("id", tx.id)
+          put("goalId", tx.goalId)
+          put("walletId", tx.walletId)
+          put("type", tx.type)
+          put("amount", tx.amount)
+          put("dateIso", tx.dateIso)
+          put("note", tx.note)
+          put("createdAt", tx.createdAt)
+        }
+      )
+    }
+    root.put("savingsGoalTransactions", savingsTxArray)
+
+    val debtsArray = JSONArray()
+    debts.forEach { d ->
+      debtsArray.put(
+        JSONObject().apply {
+          put("id", d.id)
+          put("type", d.type)
+          put("personName", d.personName)
+          put("amount", d.amount)
+          put("walletId", d.walletId)
+          put("dateIso", d.dateIso)
+          put("dueDateIso", d.dueDateIso ?: JSONObject.NULL)
+          put("note", d.note)
+          if (d.photosJson.isNotBlank()) {
+            put("photosJson", d.photosJson)
+          }
+          put("isSettled", d.isSettled)
+          put("snoozedUntilDateIso", d.snoozedUntilDateIso ?: JSONObject.NULL)
+          put("lastRemindedKey", d.lastRemindedKey ?: JSONObject.NULL)
+          put("createdAt", d.createdAt)
+        }
+      )
+    }
+    root.put("debts", debtsArray)
+
+    val debtPaymentsArray = JSONArray()
+    debtPayments.forEach { p ->
+      debtPaymentsArray.put(
+        JSONObject().apply {
+          put("id", p.id)
+          put("debtId", p.debtId)
+          put("walletId", p.walletId)
+          put("amount", p.amount)
+          put("dateIso", p.dateIso)
+          put("note", p.note)
+          put("createdAt", p.createdAt)
+        }
+      )
+    }
+    root.put("debtPayments", debtPaymentsArray)
+
+    val shopsArray = JSONArray()
+    shops.forEach { s ->
+      shopsArray.put(
+        JSONObject().apply {
+          put("id", s.id)
+          put("name", s.name)
+          put("type", s.type)
+          put("phone", s.phone)
+          if (s.creditLimit != null && s.creditLimit > 0.0) {
+            put("creditLimit", s.creditLimit)
+          } else {
+            put("creditLimit", JSONObject.NULL)
+          }
+          put("notes", s.notes)
+          put("dueDateIso", s.dueDateIso ?: JSONObject.NULL)
+          if (s.photosJson.isNotBlank()) {
+            put("photosJson", s.photosJson)
+          }
+          put("isArchived", s.isArchived)
+          put("snoozedUntilDateIso", s.snoozedUntilDateIso ?: JSONObject.NULL)
+          put("lastRemindedKey", s.lastRemindedKey ?: JSONObject.NULL)
+          put("createdAt", s.createdAt)
+        }
+      )
+    }
+    root.put("shops", shopsArray)
+
+    val creditPurchasesArray = JSONArray()
+    creditPurchases.forEach { cp ->
+      creditPurchasesArray.put(
+        JSONObject().apply {
+          put("id", cp.id)
+          put("shopId", cp.shopId)
+          put("expenseId", cp.expenseId)
+          put("dateIso", cp.dateIso)
+          put("createdAt", cp.createdAt)
+        }
+      )
+    }
+    root.put("creditPurchases", creditPurchasesArray)
+
+    val creditItemsArray = JSONArray()
+    creditPurchaseItems.forEach { item ->
+      creditItemsArray.put(
+        JSONObject().apply {
+          put("id", item.id)
+          put("purchaseId", item.purchaseId)
+          put("itemName", item.itemName)
+          put("quantity", item.quantity)
+          put("unitPrice", item.unitPrice)
+          put("lineTotal", item.lineTotal)
+        }
+      )
+    }
+    root.put("creditPurchaseItems", creditItemsArray)
+
+    val shopPaymentsArray = JSONArray()
+    shopPayments.forEach { sp ->
+      shopPaymentsArray.put(
+        JSONObject().apply {
+          put("id", sp.id)
+          put("shopId", sp.shopId)
+          put("walletId", sp.walletId)
+          put("amount", sp.amount)
+          put("dateIso", sp.dateIso)
+          put("note", sp.note)
+          put("createdAt", sp.createdAt)
+        }
+      )
+    }
+    root.put("shopPayments", shopPaymentsArray)
 
     return root.toString(2)
   }
@@ -312,6 +533,13 @@ object BackupJsonCodec {
         !root.has("incomes") &&
         !root.has("recurringRules") &&
         !root.has("periods") &&
+        !root.has("wallets") &&
+        !root.has("walletTransfers") &&
+        !root.has("savingsGoals") &&
+        !root.has("debts") &&
+        !root.has("shops") &&
+        !root.has("creditPurchases") &&
+        !root.has("shopPayments") &&
         !root.has("assistantItems") &&
         !root.has("notes") &&
         !root.has("checklists") &&
@@ -396,6 +624,10 @@ object BackupJsonCodec {
             importBatchId =
               if (obj.isNull("importBatchId")) null
               else obj.optString("importBatchId", "").ifBlank { null },
+            walletId =
+              obj.optLong("walletId", WalletEntity.DEFAULT_WALLET_ID).takeIf { it > 0L }
+                ?: WalletEntity.DEFAULT_WALLET_ID,
+            isCreditPurchase = obj.optBoolean("isCreditPurchase", false),
           )
         )
       }
@@ -583,6 +815,9 @@ object BackupJsonCodec {
             importBatchId =
               if (obj.isNull("importBatchId")) null
               else obj.optString("importBatchId", "").ifBlank { null },
+            walletId =
+              obj.optLong("walletId", WalletEntity.DEFAULT_WALLET_ID).takeIf { it > 0L }
+                ?: WalletEntity.DEFAULT_WALLET_ID,
           )
         )
       }
@@ -627,6 +862,9 @@ object BackupJsonCodec {
               if (obj.isNull("lastRemindedDueDateIso")) null
               else obj.optString("lastRemindedDueDateIso", "").ifBlank { null },
             createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+            walletId =
+              obj.optLong("walletId", WalletEntity.DEFAULT_WALLET_ID).takeIf { it > 0L }
+                ?: WalletEntity.DEFAULT_WALLET_ID,
           )
         )
       }
@@ -688,6 +926,258 @@ object BackupJsonCodec {
         if (root.has("startWithBalanceHidden") && !root.isNull("startWithBalanceHidden")) {
           root.optBoolean("startWithBalanceHidden")
         } else null
+      val lastUsedWalletId =
+        if (root.has("lastUsedWalletId") && !root.isNull("lastUsedWalletId")) {
+          root.optLong("lastUsedWalletId", 0L).takeIf { it > 0L }
+        } else null
+
+      val wallets = mutableListOf<WalletEntity>()
+      val walletsArray = root.optJSONArray("wallets") ?: JSONArray()
+      for (i in 0 until walletsArray.length()) {
+        val obj = walletsArray.optJSONObject(i) ?: continue
+        val name = obj.optString("name", "").trim()
+        if (name.isBlank()) continue
+        val threshold =
+          if (obj.isNull("lowBalanceThreshold")) null
+          else obj.optDouble("lowBalanceThreshold", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+        wallets.add(
+          WalletEntity(
+            id = obj.optLong("id", 0L),
+            name = name,
+            iconKey = obj.optString("iconKey", "wallet").ifBlank { "wallet" },
+            colorHex = obj.optLong("colorHex", 0xFF0F5C4AL),
+            type = WalletType.fromKey(obj.optString("type", WalletType.CASH.key)).key,
+            openingBalance =
+              obj.optDouble("openingBalance", 0.0).takeIf { it.isFinite() } ?: 0.0,
+            sortOrder = obj.optInt("sortOrder", i),
+            isArchived = obj.optBoolean("isArchived", false),
+            isDefault = obj.optBoolean("isDefault", false),
+            lowBalanceAlertEnabled = obj.optBoolean("lowBalanceAlertEnabled", false),
+            lowBalanceThreshold = threshold,
+            createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+          )
+        )
+      }
+
+      val walletTransfers = mutableListOf<WalletTransferEntity>()
+      val transfersArray = root.optJSONArray("walletTransfers") ?: JSONArray()
+      for (i in 0 until transfersArray.length()) {
+        val obj = transfersArray.optJSONObject(i) ?: continue
+        val dateIso = obj.optString("dateIso", "").trim()
+        if (dateIso.isBlank()) continue
+        walletTransfers.add(
+          WalletTransferEntity(
+            id = obj.optLong("id", 0L),
+            fromWalletId = obj.optLong("fromWalletId", WalletEntity.DEFAULT_WALLET_ID),
+            toWalletId = obj.optLong("toWalletId", WalletEntity.DEFAULT_WALLET_ID),
+            amount = obj.optDouble("amount", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            fee = obj.optDouble("fee", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            feeExpenseId =
+              if (obj.isNull("feeExpenseId")) null
+              else obj.optLong("feeExpenseId", 0L).takeIf { it > 0L },
+            dateIso = dateIso,
+            note = obj.optString("note", ""),
+            createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+          )
+        )
+      }
+
+      val savingsGoals = mutableListOf<SavingsGoalEntity>()
+      val goalsArray = root.optJSONArray("savingsGoals") ?: JSONArray()
+      for (i in 0 until goalsArray.length()) {
+        val obj = goalsArray.optJSONObject(i) ?: continue
+        val name = obj.optString("name", "").trim()
+        if (name.isBlank()) continue
+        savingsGoals.add(
+          SavingsGoalEntity(
+            id = obj.optLong("id", 0L),
+            name = name,
+            iconKey = obj.optString("iconKey", "savings").ifBlank { "savings" },
+            colorHex = obj.optLong("colorHex", 0xFF0F5C4AL),
+            targetAmount =
+              obj.optDouble("targetAmount", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            startingAmount =
+              obj.optDouble("startingAmount", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            targetDateIso =
+              if (obj.isNull("targetDateIso")) null
+              else obj.optString("targetDateIso", "").trim().ifBlank { null },
+            monthlyReminderEnabled = obj.optBoolean("monthlyReminderEnabled", false),
+            monthlyReminderDay = obj.optInt("monthlyReminderDay", 5).coerceIn(1, 31),
+            lastRemindedMonth =
+              if (obj.isNull("lastRemindedMonth")) null
+              else obj.optString("lastRemindedMonth", "").trim().ifBlank { null },
+            isCompleted = obj.optBoolean("isCompleted", false),
+            isArchived = obj.optBoolean("isArchived", false),
+            createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+          )
+        )
+      }
+
+      val savingsGoalTransactions = mutableListOf<SavingsGoalTransactionEntity>()
+      val savTxArray = root.optJSONArray("savingsGoalTransactions") ?: JSONArray()
+      for (i in 0 until savTxArray.length()) {
+        val obj = savTxArray.optJSONObject(i) ?: continue
+        val dateIso = obj.optString("dateIso", "").trim()
+        if (dateIso.isBlank()) continue
+        savingsGoalTransactions.add(
+          SavingsGoalTransactionEntity(
+            id = obj.optLong("id", 0L),
+            goalId = obj.optLong("goalId", 0L),
+            walletId =
+              obj.optLong("walletId", WalletEntity.DEFAULT_WALLET_ID).takeIf { it > 0L }
+                ?: WalletEntity.DEFAULT_WALLET_ID,
+            type = SavingsTxType.fromKey(obj.optString("type", SavingsTxType.DEPOSIT.key)).key,
+            amount = obj.optDouble("amount", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            dateIso = dateIso,
+            note = obj.optString("note", ""),
+            createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+          )
+        )
+      }
+
+      val debts = mutableListOf<DebtEntity>()
+      val debtsArray = root.optJSONArray("debts") ?: JSONArray()
+      for (i in 0 until debtsArray.length()) {
+        val obj = debtsArray.optJSONObject(i) ?: continue
+        val person = obj.optString("personName", "").trim()
+        val dateIso = obj.optString("dateIso", "").trim()
+        if (person.isBlank() || dateIso.isBlank()) continue
+        debts.add(
+          DebtEntity(
+            id = obj.optLong("id", 0L),
+            type = DebtType.fromKey(obj.optString("type", DebtType.LENT.key)).key,
+            personName = person,
+            amount = obj.optDouble("amount", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            walletId =
+              obj.optLong("walletId", WalletEntity.DEFAULT_WALLET_ID).takeIf { it > 0L }
+                ?: WalletEntity.DEFAULT_WALLET_ID,
+            dateIso = dateIso,
+            dueDateIso =
+              if (obj.isNull("dueDateIso")) null
+              else obj.optString("dueDateIso", "").trim().ifBlank { null },
+            note = obj.optString("note", ""),
+            photosJson = obj.optString("photosJson", ""),
+            isSettled = obj.optBoolean("isSettled", false),
+            snoozedUntilDateIso =
+              if (obj.isNull("snoozedUntilDateIso")) null
+              else obj.optString("snoozedUntilDateIso", "").trim().ifBlank { null },
+            lastRemindedKey =
+              if (obj.isNull("lastRemindedKey")) null
+              else obj.optString("lastRemindedKey", "").trim().ifBlank { null },
+            createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+          )
+        )
+      }
+
+      val debtPayments = mutableListOf<DebtPaymentEntity>()
+      val debtPayArray = root.optJSONArray("debtPayments") ?: JSONArray()
+      for (i in 0 until debtPayArray.length()) {
+        val obj = debtPayArray.optJSONObject(i) ?: continue
+        val dateIso = obj.optString("dateIso", "").trim()
+        if (dateIso.isBlank()) continue
+        debtPayments.add(
+          DebtPaymentEntity(
+            id = obj.optLong("id", 0L),
+            debtId = obj.optLong("debtId", 0L),
+            walletId =
+              obj.optLong("walletId", WalletEntity.DEFAULT_WALLET_ID).takeIf { it > 0L }
+                ?: WalletEntity.DEFAULT_WALLET_ID,
+            amount = obj.optDouble("amount", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            dateIso = dateIso,
+            note = obj.optString("note", ""),
+            createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+          )
+        )
+      }
+
+      val shops = mutableListOf<ShopEntity>()
+      val shopsArray = root.optJSONArray("shops") ?: JSONArray()
+      for (i in 0 until shopsArray.length()) {
+        val obj = shopsArray.optJSONObject(i) ?: continue
+        val name = obj.optString("name", "").trim()
+        if (name.isBlank()) continue
+        val creditLimit =
+          if (obj.isNull("creditLimit")) null
+          else obj.optDouble("creditLimit", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+        shops.add(
+          ShopEntity(
+            id = obj.optLong("id", 0L),
+            name = name,
+            type = ShopType.fromKey(obj.optString("type", ShopType.GROCERY.key)).key,
+            phone = obj.optString("phone", ""),
+            creditLimit = creditLimit,
+            notes = obj.optString("notes", ""),
+            dueDateIso =
+              if (obj.isNull("dueDateIso")) null
+              else obj.optString("dueDateIso", "").trim().ifBlank { null },
+            photosJson = obj.optString("photosJson", ""),
+            isArchived = obj.optBoolean("isArchived", false),
+            snoozedUntilDateIso =
+              if (obj.isNull("snoozedUntilDateIso")) null
+              else obj.optString("snoozedUntilDateIso", "").trim().ifBlank { null },
+            lastRemindedKey =
+              if (obj.isNull("lastRemindedKey")) null
+              else obj.optString("lastRemindedKey", "").trim().ifBlank { null },
+            createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+          )
+        )
+      }
+
+      val creditPurchases = mutableListOf<CreditPurchaseEntity>()
+      val cpArray = root.optJSONArray("creditPurchases") ?: JSONArray()
+      for (i in 0 until cpArray.length()) {
+        val obj = cpArray.optJSONObject(i) ?: continue
+        val dateIso = obj.optString("dateIso", "").trim()
+        if (dateIso.isBlank()) continue
+        creditPurchases.add(
+          CreditPurchaseEntity(
+            id = obj.optLong("id", 0L),
+            shopId = obj.optLong("shopId", 0L),
+            expenseId = obj.optLong("expenseId", 0L),
+            dateIso = dateIso,
+            createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+          )
+        )
+      }
+
+      val creditPurchaseItems = mutableListOf<CreditPurchaseItemEntity>()
+      val ciArray = root.optJSONArray("creditPurchaseItems") ?: JSONArray()
+      for (i in 0 until ciArray.length()) {
+        val obj = ciArray.optJSONObject(i) ?: continue
+        val itemName = obj.optString("itemName", "").trim()
+        if (itemName.isBlank()) continue
+        creditPurchaseItems.add(
+          CreditPurchaseItemEntity(
+            id = obj.optLong("id", 0L),
+            purchaseId = obj.optLong("purchaseId", 0L),
+            itemName = itemName,
+            quantity = obj.optDouble("quantity", 1.0).takeIf { it.isFinite() && it > 0.0 } ?: 1.0,
+            unitPrice = obj.optDouble("unitPrice", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            lineTotal = obj.optDouble("lineTotal", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+          )
+        )
+      }
+
+      val shopPayments = mutableListOf<ShopPaymentEntity>()
+      val spArray = root.optJSONArray("shopPayments") ?: JSONArray()
+      for (i in 0 until spArray.length()) {
+        val obj = spArray.optJSONObject(i) ?: continue
+        val dateIso = obj.optString("dateIso", "").trim()
+        if (dateIso.isBlank()) continue
+        shopPayments.add(
+          ShopPaymentEntity(
+            id = obj.optLong("id", 0L),
+            shopId = obj.optLong("shopId", 0L),
+            walletId =
+              obj.optLong("walletId", WalletEntity.DEFAULT_WALLET_ID).takeIf { it > 0L }
+                ?: WalletEntity.DEFAULT_WALLET_ID,
+            amount = obj.optDouble("amount", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            dateIso = dateIso,
+            note = obj.optString("note", ""),
+            createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+          )
+        )
+      }
 
       BackupPayload(
         exportedDateIso = exportedDate,
@@ -708,6 +1198,17 @@ object BackupJsonCodec {
         hasCompletedPeriodSetup = hasCompletedPeriodSetup,
         expectedSalaryDay = expectedSalaryDay,
         startWithBalanceHidden = startWithBalanceHidden,
+        wallets = wallets,
+        walletTransfers = walletTransfers,
+        savingsGoals = savingsGoals,
+        savingsGoalTransactions = savingsGoalTransactions,
+        debts = debts,
+        debtPayments = debtPayments,
+        lastUsedWalletId = lastUsedWalletId,
+        shops = shops,
+        creditPurchases = creditPurchases,
+        creditPurchaseItems = creditPurchaseItems,
+        shopPayments = shopPayments,
       )
     }
   }

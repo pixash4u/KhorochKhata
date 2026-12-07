@@ -39,6 +39,11 @@ class ExpenseRepository(private val database: AppDatabase) {
   private val incomeDao = database.incomeDao()
   private val recurringRuleDao = database.recurringRuleDao()
   private val periodDao = database.periodDao()
+  private val walletDao = database.walletDao()
+  private val walletTransferDao = database.walletTransferDao()
+  private val savingsGoalDao = database.savingsGoalDao()
+  private val debtDao = database.debtDao()
+  private val shopCreditDao = database.shopCreditDao()
 
   fun observeExpensesByMonth(yearMonth: String): Flow<List<ExpenseEntity>> =
     expenseDao.observeExpensesByMonth(yearMonth)
@@ -454,21 +459,116 @@ class ExpenseRepository(private val database: AppDatabase) {
 
   suspend fun saveExpense(expense: ExpenseEntity): Long {
     val (resolvedId, resolvedKey) = resolveCategoryForEntity(expense.categoryId, expense.category)
-    val normalized = expense.copy(categoryId = resolvedId, category = resolvedKey)
-    return if (normalized.id == 0L) {
-      expenseDao.insertExpense(normalized)
-    } else {
-      expenseDao.updateExpense(normalized)
-      normalized.id
+    val resolvedWalletId =
+      expense.walletId.takeIf { it > 0L } ?: WalletEntity.DEFAULT_WALLET_ID
+    val normalized =
+      expense.copy(
+        categoryId = resolvedId,
+        category = resolvedKey,
+        walletId = resolvedWalletId,
+      )
+    return database.withTransaction {
+      val expId =
+        if (normalized.id == 0L) {
+          expenseDao.insertExpense(normalized)
+        } else {
+          expenseDao.updateExpense(normalized)
+          normalized.id
+        }
+      if (!normalized.isCreditPurchase) {
+        val existingLink = shopCreditDao.getCreditPurchaseByExpenseId(expId)
+        if (existingLink != null) {
+          shopCreditDao.deleteItemsByPurchaseId(existingLink.id)
+          shopCreditDao.deleteCreditPurchaseByExpenseId(expId)
+        }
+      }
+      expId
+    }
+  }
+
+  suspend fun saveCreditExpenseTransaction(
+    expense: ExpenseEntity,
+    shopId: Long,
+    items: List<CreditPurchaseItemEntity>,
+  ): Long {
+    require(shopId > 0L) { "দোকান নির্বাচন করুন" }
+    val (resolvedId, resolvedKey) = resolveCategoryForEntity(expense.categoryId, expense.category)
+    val normalized =
+      expense.copy(
+        categoryId = resolvedId,
+        category = resolvedKey,
+        walletId = expense.walletId.takeIf { it > 0L } ?: WalletEntity.DEFAULT_WALLET_ID,
+        isCreditPurchase = true,
+      )
+    return database.withTransaction {
+      val expId =
+        if (normalized.id == 0L) {
+          expenseDao.insertExpense(normalized)
+        } else {
+          expenseDao.updateExpense(normalized)
+          normalized.id
+        }
+      val existingLink = shopCreditDao.getCreditPurchaseByExpenseId(expId)
+      val purchaseId =
+        if (existingLink != null) {
+          shopCreditDao.updateCreditPurchase(
+            existingLink.copy(shopId = shopId, dateIso = normalized.dateIso)
+          )
+          shopCreditDao.deleteItemsByPurchaseId(existingLink.id)
+          existingLink.id
+        } else {
+          shopCreditDao.insertCreditPurchase(
+            CreditPurchaseEntity(
+              shopId = shopId,
+              expenseId = expId,
+              dateIso = normalized.dateIso,
+              createdAt = normalized.createdAt,
+            )
+          )
+        }
+      val cleanItems =
+        items
+          .filter { it.itemName.isNotBlank() }
+          .map { line ->
+            val q = line.quantity.takeIf { it > 0.0 } ?: 1.0
+            val p = line.unitPrice.coerceAtLeast(0.0)
+            val total = if (line.lineTotal > 0.0) line.lineTotal else q * p
+            line.copy(
+              id = 0L,
+              purchaseId = purchaseId,
+              itemName = line.itemName.trim(),
+              quantity = q,
+              unitPrice = p,
+              lineTotal = total,
+            )
+          }
+      if (cleanItems.isNotEmpty()) {
+        shopCreditDao.insertCreditPurchaseItems(cleanItems)
+      }
+      expId
     }
   }
 
   suspend fun deleteExpense(expense: ExpenseEntity) {
-    expenseDao.deleteExpense(expense)
+    database.withTransaction {
+      val link = shopCreditDao.getCreditPurchaseByExpenseId(expense.id)
+      if (link != null) {
+        shopCreditDao.deleteItemsByPurchaseId(link.id)
+        shopCreditDao.deleteCreditPurchaseByExpenseId(expense.id)
+      }
+      expenseDao.deleteExpense(expense)
+    }
   }
 
   suspend fun deleteExpenseById(id: Long) {
-    expenseDao.deleteExpenseById(id)
+    database.withTransaction {
+      val link = shopCreditDao.getCreditPurchaseByExpenseId(id)
+      if (link != null) {
+        shopCreditDao.deleteItemsByPurchaseId(link.id)
+        shopCreditDao.deleteCreditPurchaseByExpenseId(id)
+      }
+      expenseDao.deleteExpenseById(id)
+    }
   }
 
   // ==================== Income ====================
@@ -523,7 +623,14 @@ class ExpenseRepository(private val database: AppDatabase) {
   suspend fun saveIncome(income: IncomeEntity): Long {
     val (resolvedId, resolvedKey) =
       resolveIncomeCategoryForEntity(income.categoryId, income.category)
-    val normalized = income.copy(categoryId = resolvedId, category = resolvedKey)
+    val resolvedWalletId =
+      income.walletId.takeIf { it > 0L } ?: WalletEntity.DEFAULT_WALLET_ID
+    val normalized =
+      income.copy(
+        categoryId = resolvedId,
+        category = resolvedKey,
+        walletId = resolvedWalletId,
+      )
     return if (normalized.id == 0L) {
       incomeDao.insertIncome(normalized)
     } else {
@@ -749,7 +856,14 @@ class ExpenseRepository(private val database: AppDatabase) {
 
   suspend fun saveRecurringRule(rule: RecurringRuleEntity): Long {
     val (resolvedId, resolvedKey) = resolveCategoryForEntity(rule.categoryId, rule.category)
-    val normalized = rule.copy(categoryId = resolvedId, category = resolvedKey)
+    val resolvedWalletId =
+      rule.walletId.takeIf { it > 0L } ?: WalletEntity.DEFAULT_WALLET_ID
+    val normalized =
+      rule.copy(
+        categoryId = resolvedId,
+        category = resolvedKey,
+        walletId = resolvedWalletId,
+      )
     return if (normalized.id == 0L) {
       recurringRuleDao.insertRule(normalized)
     } else {
@@ -880,6 +994,549 @@ class ExpenseRepository(private val database: AppDatabase) {
     }
   }
 
+  // ==================== Amar Taka: Wallets, Transfers, Savings Goals & Debts ====================
+
+  fun observeAllWallets(): Flow<List<WalletEntity>> = walletDao.observeAllWallets()
+
+  suspend fun getAllWalletsSnapshot(): List<WalletEntity> = walletDao.getAllWalletsSnapshot()
+
+  suspend fun ensureDefaultWalletSeeded() {
+    database.withTransaction {
+      if (walletDao.getAllWalletsSnapshot().isEmpty()) {
+        walletDao.insertWallet(WalletEntity.defaultCashWallet())
+      }
+    }
+  }
+
+  suspend fun saveWallet(wallet: WalletEntity): Long {
+    ensureDefaultWalletSeeded()
+    return database.withTransaction {
+      val trimmedName = wallet.name.trim().ifBlank { "ওয়ালেট" }
+      if (wallet.id == 0L) {
+        val nextSort = walletDao.getMaxSortOrder() + 1
+        walletDao.insertWallet(
+          wallet.copy(
+            name = trimmedName,
+            sortOrder = nextSort,
+            isDefault = false,
+          )
+        )
+      } else {
+        val existing = walletDao.getWalletById(wallet.id)
+        walletDao.updateWallet(
+          wallet.copy(
+            name = trimmedName,
+            isDefault = existing?.isDefault ?: wallet.isDefault,
+          )
+        )
+        wallet.id
+      }
+    }
+  }
+
+  suspend fun setWalletArchived(walletId: Long, archived: Boolean): Boolean {
+    ensureDefaultWalletSeeded()
+    return database.withTransaction {
+      val all = walletDao.getAllWalletsSnapshot()
+      if (archived) {
+        val remainingActive = all.count { !it.isArchived && it.id != walletId }
+        if (remainingActive <= 0) return@withTransaction false
+      }
+      walletDao.setArchived(walletId, archived)
+      true
+    }
+  }
+
+  suspend fun reorderWallets(orderedIds: List<Long>) {
+    database.withTransaction {
+      orderedIds.forEachIndexed { index, id -> walletDao.updateSortOrder(id, index) }
+    }
+  }
+
+  fun observeAllWalletTransfers(): Flow<List<WalletTransferEntity>> =
+    walletTransferDao.observeAllTransfers()
+
+  suspend fun getAllWalletTransfersSnapshot(): List<WalletTransferEntity> =
+    walletTransferDao.getAllTransfersSnapshot()
+
+  private suspend fun ensureTransferFeeCategoryLocked(): CategoryEntity {
+    val existing = categoryDao.getAllCategoriesSnapshot()
+    existing
+      .firstOrNull { !it.isIncome && (it.legacyKey == "TRANSFER_FEE" || it.name == "চার্জ/ফি") }
+      ?.let { return it }
+    val nextSort = categoryDao.getMaxSortOrder() + 1
+    val entity =
+      CategoryEntity(
+        id = 0L,
+        name = "চার্জ/ফি",
+        nameEn = "Transfer Fee",
+        iconKey = "percent",
+        colorHex = 0xFFD97706L,
+        sortOrder = nextSort,
+        isDefault = false,
+        isHidden = false,
+        legacyKey = "TRANSFER_FEE",
+        namePlaceholder = "",
+        placeLabel = "",
+        isIncome = false,
+        monthlyBudget = null,
+      )
+    val newId = categoryDao.insertCategory(entity)
+    return entity.copy(id = newId)
+  }
+
+  suspend fun saveWalletTransferTransaction(
+    editingId: Long = 0L,
+    fromWalletId: Long,
+    toWalletId: Long,
+    amount: Double,
+    fee: Double,
+    dateIso: String,
+    note: String = "",
+  ): Long {
+    require(fromWalletId != toWalletId && amount > 0.0) { "অবৈধ ওয়ালেট ট্রান্সফার তথ্য" }
+    ensureCategoriesSeeded()
+    ensureDefaultWalletSeeded()
+    return database.withTransaction {
+      val existing = if (editingId > 0L) walletTransferDao.getTransferById(editingId) else null
+      val fromWalletName = walletDao.getWalletById(fromWalletId)?.name ?: "ওয়ালেট"
+      val toWalletName = walletDao.getWalletById(toWalletId)?.name ?: "ওয়ালেট"
+      val nowMillis = existing?.createdAt ?: System.currentTimeMillis()
+      val cleanFee = fee.coerceAtLeast(0.0)
+      val cleanNote = note.trim()
+
+      val resolvedFeeExpenseId: Long? =
+        if (cleanFee > 0.0) {
+          val feeCategory = ensureTransferFeeCategoryLocked()
+          val feeExpense =
+            ExpenseEntity(
+              id = existing?.feeExpenseId ?: 0L,
+              amount = cleanFee,
+              itemName = "চার্জ/ফি ($fromWalletName → $toWalletName)",
+              category = feeCategory.legacyKey.ifBlank { "TRANSFER_FEE" },
+              categoryId = feeCategory.id,
+              place = fromWalletName,
+              note = cleanNote,
+              dateIso = dateIso,
+              yearMonth = BengaliFormatters.yearMonthFromDate(dateIso),
+              isNeeded = true,
+              createdAt = nowMillis,
+              walletId = fromWalletId,
+            )
+          if (feeExpense.id == 0L) {
+            expenseDao.insertExpense(feeExpense)
+          } else {
+            expenseDao.updateExpense(feeExpense)
+            feeExpense.id
+          }
+        } else {
+          existing?.feeExpenseId?.let { expenseDao.deleteExpenseById(it) }
+          null
+        }
+
+      val transfer =
+        WalletTransferEntity(
+          id = existing?.id ?: 0L,
+          fromWalletId = fromWalletId,
+          toWalletId = toWalletId,
+          amount = amount,
+          fee = cleanFee,
+          feeExpenseId = resolvedFeeExpenseId,
+          dateIso = dateIso,
+          note = cleanNote,
+          createdAt = nowMillis,
+        )
+      if (transfer.id == 0L) {
+        walletTransferDao.insertTransfer(transfer)
+      } else {
+        walletTransferDao.updateTransfer(transfer)
+        transfer.id
+      }
+    }
+  }
+
+  suspend fun deleteWalletTransferTransaction(transferId: Long) {
+    database.withTransaction {
+      val existing = walletTransferDao.getTransferById(transferId) ?: return@withTransaction
+      existing.feeExpenseId?.let { expenseDao.deleteExpenseById(it) }
+      walletTransferDao.deleteTransferById(transferId)
+    }
+  }
+
+  fun observeAllSavingsGoals(): Flow<List<SavingsGoalEntity>> = savingsGoalDao.observeAllGoals()
+
+  suspend fun getAllSavingsGoalsSnapshot(): List<SavingsGoalEntity> =
+    savingsGoalDao.getAllGoalsSnapshot()
+
+  fun observeAllSavingsGoalTransactions(): Flow<List<SavingsGoalTransactionEntity>> =
+    savingsGoalDao.observeAllTransactions()
+
+  suspend fun getAllSavingsGoalTransactionsSnapshot(): List<SavingsGoalTransactionEntity> =
+    savingsGoalDao.getAllTransactionsSnapshot()
+
+  suspend fun saveSavingsGoal(goal: SavingsGoalEntity): Long {
+    return database.withTransaction {
+      val clean = goal.copy(name = goal.name.trim().ifBlank { "সঞ্চয় লক্ষ্য" })
+      if (clean.id == 0L) {
+        savingsGoalDao.insertGoal(clean)
+      } else {
+        savingsGoalDao.updateGoal(clean)
+        clean.id
+      }
+    }
+  }
+
+  suspend fun setSavingsGoalCompleted(goalId: Long, completed: Boolean) {
+    database.withTransaction {
+      val goal = savingsGoalDao.getGoalById(goalId) ?: return@withTransaction
+      savingsGoalDao.updateGoal(goal.copy(isCompleted = completed))
+    }
+  }
+
+  suspend fun setSavingsGoalArchived(goalId: Long, archived: Boolean) {
+    database.withTransaction {
+      val goal = savingsGoalDao.getGoalById(goalId) ?: return@withTransaction
+      savingsGoalDao.updateGoal(goal.copy(isArchived = archived))
+    }
+  }
+
+  suspend fun markSavingsGoalReminded(goalId: Long, yearMonth: String) {
+    database.withTransaction {
+      val goal = savingsGoalDao.getGoalById(goalId) ?: return@withTransaction
+      savingsGoalDao.updateGoal(goal.copy(lastRemindedMonth = yearMonth))
+    }
+  }
+
+  suspend fun deleteSavingsGoalTransaction(goalId: Long) {
+    database.withTransaction {
+      savingsGoalDao.deleteTransactionsForGoal(goalId)
+      savingsGoalDao.deleteGoalById(goalId)
+    }
+  }
+
+  suspend fun saveSavingsTransaction(tx: SavingsGoalTransactionEntity): Long {
+    val resolvedWallet = tx.walletId.takeIf { it > 0L } ?: WalletEntity.DEFAULT_WALLET_ID
+    val clean = tx.copy(walletId = resolvedWallet, note = tx.note.trim())
+    return database.withTransaction {
+      if (clean.id == 0L) {
+        savingsGoalDao.insertTransaction(clean)
+      } else {
+        savingsGoalDao.updateTransaction(clean)
+        clean.id
+      }
+    }
+  }
+
+  suspend fun deleteSavingsTransaction(txId: Long) {
+    database.withTransaction { savingsGoalDao.deleteTransactionById(txId) }
+  }
+
+  fun observeAllDebts(): Flow<List<DebtEntity>> = debtDao.observeAllDebts()
+
+  suspend fun getAllDebtsSnapshot(): List<DebtEntity> = debtDao.getAllDebtsSnapshot()
+
+  fun observeAllDebtPayments(): Flow<List<DebtPaymentEntity>> = debtDao.observeAllPayments()
+
+  suspend fun getAllDebtPaymentsSnapshot(): List<DebtPaymentEntity> =
+    debtDao.getAllPaymentsSnapshot()
+
+  suspend fun saveDebt(debt: DebtEntity): Long {
+    val resolvedWallet = debt.walletId.takeIf { it > 0L } ?: WalletEntity.DEFAULT_WALLET_ID
+    return database.withTransaction {
+      val clean =
+        debt.copy(
+          personName = debt.personName.trim().ifBlank { "অন্যান্য" },
+          walletId = resolvedWallet,
+          note = debt.note.trim(),
+        )
+      if (clean.id == 0L) {
+        debtDao.insertDebt(clean)
+      } else {
+        val paid = debtDao.getPaymentsForDebtSnapshot(clean.id).sumOf { it.amount }
+        val settled = clean.amount > 0.0 && paid >= clean.amount - 0.001
+        debtDao.updateDebt(clean.copy(isSettled = settled))
+        clean.id
+      }
+    }
+  }
+
+  suspend fun deleteDebtTransaction(debtId: Long): List<ReceiptPhotoAttachment> {
+    return database.withTransaction {
+      val existing = debtDao.getDebtById(debtId)
+      val photos = existing?.photos ?: emptyList()
+      debtDao.deletePaymentsForDebt(debtId)
+      debtDao.deleteDebtById(debtId)
+      photos
+    }
+  }
+
+  suspend fun saveDebtPaymentTransaction(payment: DebtPaymentEntity): Long {
+    val resolvedWallet = payment.walletId.takeIf { it > 0L } ?: WalletEntity.DEFAULT_WALLET_ID
+    val clean = payment.copy(walletId = resolvedWallet, note = payment.note.trim())
+    return database.withTransaction {
+      val savedId =
+        if (clean.id == 0L) {
+          debtDao.insertPayment(clean)
+        } else {
+          debtDao.updatePayment(clean)
+          clean.id
+        }
+      recalculateDebtSettledLocked(clean.debtId)
+      savedId
+    }
+  }
+
+  suspend fun deleteDebtPaymentTransaction(paymentId: Long) {
+    database.withTransaction {
+      val existing = debtDao.getPaymentById(paymentId) ?: return@withTransaction
+      debtDao.deletePaymentById(paymentId)
+      recalculateDebtSettledLocked(existing.debtId)
+    }
+  }
+
+  suspend fun markDebtSettledInFullTransaction(
+    debtId: Long,
+    fallbackWalletId: Long = WalletEntity.DEFAULT_WALLET_ID,
+    todayIso: String = BengaliFormatters.currentDateIso(),
+    note: String = "সম্পূর্ণ পরিশোধ",
+  ): Boolean {
+    return database.withTransaction {
+      val debt = debtDao.getDebtById(debtId) ?: return@withTransaction false
+      val paid = debtDao.getPaymentsForDebtSnapshot(debtId).sumOf { it.amount }
+      val remaining = (debt.amount - paid).coerceAtLeast(0.0)
+      if (remaining > 0.001) {
+        val walletId =
+          debt.walletId.takeIf { it > 0L }
+            ?: fallbackWalletId.takeIf { it > 0L }
+            ?: WalletEntity.DEFAULT_WALLET_ID
+        debtDao.insertPayment(
+          DebtPaymentEntity(
+            debtId = debtId,
+            walletId = walletId,
+            amount = remaining,
+            dateIso = todayIso,
+            note = note,
+          )
+        )
+      }
+      debtDao.updateDebt(debt.copy(isSettled = true, snoozedUntilDateIso = null))
+      true
+    }
+  }
+
+  suspend fun snoozeDebtReminderTransaction(debtId: Long, snoozeUntilIso: String) {
+    database.withTransaction {
+      val debt = debtDao.getDebtById(debtId) ?: return@withTransaction
+      debtDao.updateDebt(debt.copy(snoozedUntilDateIso = snoozeUntilIso))
+    }
+  }
+
+  suspend fun markDebtReminded(debtId: Long, reminderKey: String) {
+    database.withTransaction {
+      val debt = debtDao.getDebtById(debtId) ?: return@withTransaction
+      debtDao.updateDebt(debt.copy(lastRemindedKey = reminderKey))
+    }
+  }
+
+  private suspend fun recalculateDebtSettledLocked(debtId: Long) {
+    val debt = debtDao.getDebtById(debtId) ?: return
+    val paid = debtDao.getPaymentsForDebtSnapshot(debtId).sumOf { it.amount }
+    val settled = debt.amount > 0.0 && paid >= debt.amount - 0.001
+    debtDao.updateDebt(debt.copy(isSettled = settled))
+  }
+
+  // ==================== Shop Credit Ledger (দোকান বাকি খাতা) ====================
+
+  fun observeAllShops(): Flow<List<ShopEntity>> = shopCreditDao.observeAllShops()
+
+  suspend fun getAllShopsSnapshot(): List<ShopEntity> = shopCreditDao.getAllShopsSnapshot()
+
+  suspend fun getShopById(shopId: Long): ShopEntity? = shopCreditDao.getShopById(shopId)
+
+  fun observeAllCreditPurchases(): Flow<List<CreditPurchaseEntity>> =
+    shopCreditDao.observeAllCreditPurchases()
+
+  suspend fun getAllCreditPurchasesSnapshot(): List<CreditPurchaseEntity> =
+    shopCreditDao.getAllCreditPurchasesSnapshot()
+
+  fun observeAllCreditPurchaseItems(): Flow<List<CreditPurchaseItemEntity>> =
+    shopCreditDao.observeAllCreditPurchaseItems()
+
+  suspend fun getAllCreditPurchaseItemsSnapshot(): List<CreditPurchaseItemEntity> =
+    shopCreditDao.getAllCreditPurchaseItemsSnapshot()
+
+  fun observeAllShopPayments(): Flow<List<ShopPaymentEntity>> =
+    shopCreditDao.observeAllShopPayments()
+
+  suspend fun getAllShopPaymentsSnapshot(): List<ShopPaymentEntity> =
+    shopCreditDao.getAllShopPaymentsSnapshot()
+
+  suspend fun getCreditPurchaseForExpenseSnapshot(
+    expenseId: Long,
+  ): Pair<CreditPurchaseEntity, List<CreditPurchaseItemEntity>>? {
+    val purchase = shopCreditDao.getCreditPurchaseByExpenseId(expenseId) ?: return null
+    val items = shopCreditDao.getItemsForPurchaseSnapshot(purchase.id)
+    return purchase to items
+  }
+
+  suspend fun saveShop(shop: ShopEntity): Long {
+    return database.withTransaction {
+      val clean =
+        shop.copy(
+          name = shop.name.trim().ifBlank { "দোকান" },
+          phone = shop.phone.trim(),
+          notes = shop.notes.trim(),
+          creditLimit = shop.creditLimit?.takeIf { it > 0.0 },
+          dueDateIso = shop.dueDateIso?.trim()?.ifBlank { null },
+        )
+      if (clean.id == 0L) {
+        shopCreditDao.insertShop(clean)
+      } else {
+        shopCreditDao.updateShop(clean)
+        clean.id
+      }
+    }
+  }
+
+  suspend fun setShopArchived(shopId: Long, archived: Boolean) {
+    shopCreditDao.setShopArchived(shopId, archived)
+  }
+
+  suspend fun deleteShopTransaction(shopId: Long): List<ReceiptPhotoAttachment> {
+    return database.withTransaction {
+      val shop = shopCreditDao.getShopById(shopId)
+      val photos = shop?.photos ?: emptyList()
+      val linkedExpenseIds =
+        shopCreditDao.getCreditPurchasesForShopSnapshot(shopId).map { it.expenseId }
+      shopCreditDao.deleteItemsByShopId(shopId)
+      shopCreditDao.deleteCreditPurchasesByShopId(shopId)
+      shopCreditDao.deleteShopPaymentsByShopId(shopId)
+      linkedExpenseIds.forEach { expenseDao.deleteExpenseById(it) }
+      shopCreditDao.deleteShopById(shopId)
+      photos
+    }
+  }
+
+  private suspend fun computeShopMaxPayableLocked(
+    shopId: Long,
+    excludePaymentId: Long = 0L,
+  ): Double {
+    val purchases = shopCreditDao.getCreditPurchasesForShopSnapshot(shopId)
+    val totalPurchased =
+      purchases.sumOf { cp -> expenseDao.getExpenseById(cp.expenseId)?.amount ?: 0.0 }
+    val otherPaid =
+      shopCreditDao.getPaymentsForShopSnapshot(shopId)
+        .filter { it.id != excludePaymentId }
+        .sumOf { it.amount }
+    return (totalPurchased - otherPaid).coerceAtLeast(0.0)
+  }
+
+  suspend fun saveShopPaymentTransaction(payment: ShopPaymentEntity): Long {
+    require(payment.amount > 0.0) { "পরিশোধের পরিমাণ শূন্যের বেশি হতে হবে" }
+    val resolvedWallet = payment.walletId.takeIf { it > 0L } ?: WalletEntity.DEFAULT_WALLET_ID
+    val clean = payment.copy(walletId = resolvedWallet, note = payment.note.trim())
+    return database.withTransaction {
+      val maxPayable = computeShopMaxPayableLocked(clean.shopId, excludePaymentId = clean.id)
+      if (clean.amount > maxPayable + 0.001) {
+        throw IllegalArgumentException(
+          "বাকির চেয়ে বেশি পরিশোধ করা যাবে না (সর্বোচ্চ ${BengaliFormatters.formatTaka(maxPayable)})"
+        )
+      }
+      val savedId =
+        if (clean.id == 0L) {
+          shopCreditDao.insertShopPayment(clean)
+        } else {
+          shopCreditDao.updateShopPayment(clean)
+          clean.id
+        }
+      val newOwed = (maxPayable - clean.amount).coerceAtLeast(0.0)
+      if (newOwed <= 0.001) {
+        shopCreditDao.updateShopSnooze(clean.shopId, null)
+      }
+      savedId
+    }
+  }
+
+  suspend fun deleteShopPaymentTransaction(paymentId: Long) {
+    database.withTransaction {
+      shopCreditDao.deleteShopPaymentById(paymentId)
+    }
+  }
+
+  suspend fun payMultipleShopsBatchTransaction(
+    items: List<Triple<Long, Long, Double>>, // (shopId, walletId, amount)
+    dateIso: String,
+    note: String = "",
+  ): Int {
+    val valid = items.filter { it.third > 0.0 }
+    if (valid.isEmpty()) return 0
+    return database.withTransaction {
+      var inserted = 0
+      valid.forEach { (shopId, walletId, amount) ->
+        val maxPayable = computeShopMaxPayableLocked(shopId)
+        if (amount > maxPayable + 0.001) {
+          val shopName = shopCreditDao.getShopById(shopId)?.name ?: "দোকান"
+          throw IllegalArgumentException(
+            "$shopName: বাকির চেয়ে বেশি (${BengaliFormatters.formatTaka(maxPayable)}) শোধ করা যাবে না"
+          )
+        }
+        val resolvedWallet = walletId.takeIf { it > 0L } ?: WalletEntity.DEFAULT_WALLET_ID
+        shopCreditDao.insertShopPayment(
+          ShopPaymentEntity(
+            shopId = shopId,
+            walletId = resolvedWallet,
+            amount = amount,
+            dateIso = dateIso,
+            note = note.trim(),
+          )
+        )
+        if (maxPayable - amount <= 0.001) {
+          shopCreditDao.updateShopSnooze(shopId, null)
+        }
+        inserted++
+      }
+      inserted
+    }
+  }
+
+  suspend fun markShopPaidInFullOnReminder(
+    shopId: Long,
+    fallbackWalletId: Long = WalletEntity.DEFAULT_WALLET_ID,
+    todayIso: String = BengaliFormatters.currentDateIso(),
+    note: String = "বাকি পরিশোধ",
+  ): Boolean {
+    return database.withTransaction {
+      val shop = shopCreditDao.getShopById(shopId) ?: return@withTransaction false
+      val owed = computeShopMaxPayableLocked(shopId)
+      if (owed > 0.001) {
+        val walletId = fallbackWalletId.takeIf { it > 0L } ?: WalletEntity.DEFAULT_WALLET_ID
+        shopCreditDao.insertShopPayment(
+          ShopPaymentEntity(
+            shopId = shopId,
+            walletId = walletId,
+            amount = owed,
+            dateIso = todayIso,
+            note = note,
+          )
+        )
+      }
+      shopCreditDao.updateShop(shop.copy(snoozedUntilDateIso = null))
+      true
+    }
+  }
+
+  suspend fun snoozeShopReminderTransaction(shopId: Long, snoozeUntilIso: String) {
+    database.withTransaction {
+      shopCreditDao.updateShopSnooze(shopId, snoozeUntilIso)
+    }
+  }
+
+  suspend fun markShopReminded(shopId: Long, reminderKey: String) {
+    database.withTransaction {
+      shopCreditDao.updateShopLastRemindedKey(shopId, reminderKey)
+    }
+  }
+
   suspend fun exportBackupJson(
     todayIso: String,
     profile: BackupProfileData? = null,
@@ -891,8 +1548,10 @@ class ExpenseRepository(private val database: AppDatabase) {
     hasCompletedPeriodSetup: Boolean? = null,
     expectedSalaryDay: Int? = null,
     startWithBalanceHidden: Boolean? = null,
+    lastUsedWalletId: Long? = null,
   ): String {
     ensureCategoriesSeeded()
+    ensureDefaultWalletSeeded()
     return database.withTransaction {
       val expenses = expenseDao.getAllExpensesSnapshot()
       val shoppingItems = shoppingDao.getAllShoppingItemsSnapshot()
@@ -902,6 +1561,16 @@ class ExpenseRepository(private val database: AppDatabase) {
       val incomes = incomeDao.getAllIncomesSnapshot()
       val recurringRules = recurringRuleDao.getAllRulesSnapshot()
       val periods = periodDao.getAllPeriodsSnapshot()
+      val wallets = walletDao.getAllWalletsSnapshot()
+      val walletTransfers = walletTransferDao.getAllTransfersSnapshot()
+      val savingsGoals = savingsGoalDao.getAllGoalsSnapshot()
+      val savingsGoalTransactions = savingsGoalDao.getAllTransactionsSnapshot()
+      val debts = debtDao.getAllDebtsSnapshot()
+      val debtPayments = debtDao.getAllPaymentsSnapshot()
+      val shops = shopCreditDao.getAllShopsSnapshot()
+      val creditPurchases = shopCreditDao.getAllCreditPurchasesSnapshot()
+      val creditPurchaseItems = shopCreditDao.getAllCreditPurchaseItemsSnapshot()
+      val shopPayments = shopCreditDao.getAllShopPaymentsSnapshot()
       BackupJsonCodec.encode(
         exportedDateIso = todayIso,
         expenses = expenses,
@@ -921,6 +1590,17 @@ class ExpenseRepository(private val database: AppDatabase) {
         hasCompletedPeriodSetup = hasCompletedPeriodSetup,
         expectedSalaryDay = expectedSalaryDay,
         startWithBalanceHidden = startWithBalanceHidden,
+        wallets = wallets,
+        walletTransfers = walletTransfers,
+        savingsGoals = savingsGoals,
+        savingsGoalTransactions = savingsGoalTransactions,
+        debts = debts,
+        debtPayments = debtPayments,
+        lastUsedWalletId = lastUsedWalletId,
+        shops = shops,
+        creditPurchases = creditPurchases,
+        creditPurchaseItems = creditPurchaseItems,
+        shopPayments = shopPayments,
       )
     }
   }
@@ -942,6 +1622,17 @@ class ExpenseRepository(private val database: AppDatabase) {
       incomeDao.clearAllIncomes()
       recurringRuleDao.clearAllRules()
       periodDao.clearAllPeriods()
+      walletTransferDao.deleteAllTransfers()
+      savingsGoalDao.deleteAllTransactions()
+      savingsGoalDao.deleteAllGoals()
+      debtDao.deleteAllPayments()
+      debtDao.deleteAllDebts()
+      shopCreditDao.deleteAllCreditPurchaseItems()
+      shopCreditDao.deleteAllCreditPurchases()
+      shopCreditDao.deleteAllShopPayments()
+      shopCreditDao.deleteAllShops()
+      walletDao.deleteAllWallets()
+      walletDao.insertWallet(WalletEntity.defaultCashWallet())
     }
   }
 
@@ -954,6 +1645,22 @@ class ExpenseRepository(private val database: AppDatabase) {
       incomeDao.clearAllIncomes()
       recurringRuleDao.clearAllRules()
       periodDao.clearAllPeriods()
+      walletTransferDao.deleteAllTransfers()
+      savingsGoalDao.deleteAllTransactions()
+      savingsGoalDao.deleteAllGoals()
+      debtDao.deleteAllPayments()
+      debtDao.deleteAllDebts()
+      shopCreditDao.deleteAllCreditPurchaseItems()
+      shopCreditDao.deleteAllCreditPurchases()
+      shopCreditDao.deleteAllShopPayments()
+      shopCreditDao.deleteAllShops()
+      walletDao.deleteAllWallets()
+
+      if (payload.wallets.isNotEmpty()) {
+        walletDao.insertAllWallets(payload.wallets)
+      } else {
+        walletDao.insertWallet(WalletEntity.defaultCashWallet())
+      }
 
       if (payload.categories.isNotEmpty()) {
         categoryDao.clearAllCategories()
@@ -1015,7 +1722,11 @@ class ExpenseRepository(private val database: AppDatabase) {
       }
 
       if (payload.expenses.isNotEmpty()) {
-        expenseDao.insertAllExpenses(payload.expenses)
+        expenseDao.insertAllExpenses(
+          payload.expenses.map { exp ->
+            if (exp.walletId > 0L) exp else exp.copy(walletId = WalletEntity.DEFAULT_WALLET_ID)
+          }
+        )
       }
       if (payload.shoppingItems.isNotEmpty()) {
         shoppingDao.insertAllShoppingItems(payload.shoppingItems)
@@ -1027,10 +1738,45 @@ class ExpenseRepository(private val database: AppDatabase) {
         todoDao.insertAllTodos(payload.todoItems)
       }
       if (payload.incomes.isNotEmpty()) {
-        incomeDao.insertAllIncomes(payload.incomes)
+        incomeDao.insertAllIncomes(
+          payload.incomes.map { inc ->
+            if (inc.walletId > 0L) inc else inc.copy(walletId = WalletEntity.DEFAULT_WALLET_ID)
+          }
+        )
       }
       if (payload.recurringRules.isNotEmpty()) {
-        recurringRuleDao.insertAllRules(payload.recurringRules)
+        recurringRuleDao.insertAllRules(
+          payload.recurringRules.map { rule ->
+            if (rule.walletId > 0L) rule else rule.copy(walletId = WalletEntity.DEFAULT_WALLET_ID)
+          }
+        )
+      }
+      if (payload.walletTransfers.isNotEmpty()) {
+        walletTransferDao.insertAllTransfers(payload.walletTransfers)
+      }
+      if (payload.savingsGoals.isNotEmpty()) {
+        savingsGoalDao.insertAllGoals(payload.savingsGoals)
+      }
+      if (payload.savingsGoalTransactions.isNotEmpty()) {
+        savingsGoalDao.insertAllTransactions(payload.savingsGoalTransactions)
+      }
+      if (payload.debts.isNotEmpty()) {
+        debtDao.insertAllDebts(payload.debts)
+      }
+      if (payload.debtPayments.isNotEmpty()) {
+        debtDao.insertAllPayments(payload.debtPayments)
+      }
+      if (payload.shops.isNotEmpty()) {
+        shopCreditDao.insertShops(payload.shops)
+      }
+      if (payload.creditPurchases.isNotEmpty()) {
+        shopCreditDao.insertCreditPurchases(payload.creditPurchases)
+      }
+      if (payload.creditPurchaseItems.isNotEmpty()) {
+        shopCreditDao.insertCreditPurchaseItems(payload.creditPurchaseItems)
+      }
+      if (payload.shopPayments.isNotEmpty()) {
+        shopCreditDao.insertShopPayments(payload.shopPayments)
       }
       if (payload.periods.isNotEmpty()) {
         // Guarantee at most one open period on restore
@@ -1082,6 +1828,16 @@ class ExpenseRepository(private val database: AppDatabase) {
           incomes = incomeDao.getAllIncomesSnapshot(),
           recurringRules = recurringRuleDao.getAllRulesSnapshot(),
           periods = periodDao.getAllPeriodsSnapshot(),
+          wallets = walletDao.getAllWalletsSnapshot(),
+          walletTransfers = walletTransferDao.getAllTransfersSnapshot(),
+          savingsGoals = savingsGoalDao.getAllGoalsSnapshot(),
+          savingsGoalTransactions = savingsGoalDao.getAllTransactionsSnapshot(),
+          debts = debtDao.getAllDebtsSnapshot(),
+          debtPayments = debtDao.getAllPaymentsSnapshot(),
+          shops = shopCreditDao.getAllShopsSnapshot(),
+          creditPurchases = shopCreditDao.getAllCreditPurchasesSnapshot(),
+          creditPurchaseItems = shopCreditDao.getAllCreditPurchaseItemsSnapshot(),
+          shopPayments = shopCreditDao.getAllShopPaymentsSnapshot(),
         )
       }
     try {

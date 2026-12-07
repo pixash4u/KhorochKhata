@@ -12,6 +12,7 @@ import androidx.room.PrimaryKey
       Index(value = ["dateIso"]),
       Index(value = ["categoryId"]),
       Index(value = ["importBatchId"]),
+      Index(value = ["walletId"]),
     ],
 )
 data class IncomeEntity(
@@ -25,6 +26,7 @@ data class IncomeEntity(
   val yearMonth: String,
   val createdAt: Long = System.currentTimeMillis(),
   val importBatchId: String? = null,
+  val walletId: Long = WalletEntity.DEFAULT_WALLET_ID,
 ) {
   val categoryEnum: IncomeCategory
     get() = IncomeCategory.fromKey(category)

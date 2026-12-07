@@ -506,7 +506,12 @@ object CsvImporter {
     var duplicateCount = 0
     val baseTime = System.currentTimeMillis()
 
-    doc.dataRows.forEachIndexed { idx, row ->
+    for (idx in doc.dataRows.indices) {
+      val row = doc.dataRows[idx]
+      val firstCell = row.firstOrNull()?.trim().orEmpty()
+      if (firstCell.startsWith("---")) {
+        break
+      }
       val rawDate = cellAt(row, dateCol)
       val rawName = cellAt(row, nameCol)
       val rawAmount = cellAt(row, amountCol)

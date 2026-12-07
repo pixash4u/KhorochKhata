@@ -1,6 +1,7 @@
 package com.example.data
 
 import com.example.util.BengaliFormatters
+import org.json.JSONArray
 import org.json.JSONObject
 
 enum class DraftDateMode(val key: String) {
@@ -14,6 +15,27 @@ enum class DraftDateMode(val key: String) {
   }
 }
 
+data class CreditPurchaseItemDraft(
+  val itemName: String = "",
+  val quantityText: String = "1",
+  val unitPriceText: String = "",
+) {
+  fun parsedQuantity(): Double? =
+    BengaliFormatters.parseAmountInput(quantityText)?.takeIf { it > 0.0 }
+
+  fun parsedUnitPrice(): Double? =
+    BengaliFormatters.parseAmountInput(unitPriceText)?.takeIf { it >= 0.0 }
+
+  fun computedLineTotal(): Double? {
+    val q = parsedQuantity() ?: return null
+    val p = parsedUnitPrice() ?: return null
+    return (q * p).takeIf { it > 0.0 }
+  }
+
+  fun hasAnyText(): Boolean =
+    itemName.isNotBlank() || unitPriceText.isNotBlank() || (quantityText.isNotBlank() && quantityText != "1")
+}
+
 data class ExpenseDraft(
   val amountText: String = "",
   val categoryKey: String? = null,
@@ -25,6 +47,10 @@ data class ExpenseDraft(
   val dateMode: DraftDateMode = DraftDateMode.TODAY,
   val dateIso: String = "",
   val receiptPhotos: List<ReceiptPhotoAttachment> = emptyList(),
+  val walletId: Long? = null,
+  val isCreditPurchase: Boolean = false,
+  val creditShopId: Long? = null,
+  val creditItems: List<CreditPurchaseItemDraft> = emptyList(),
   val updatedAt: Long = System.currentTimeMillis(),
 ) {
   fun hasAnyUserData(): Boolean =
@@ -36,7 +62,11 @@ data class ExpenseDraft(
       note.isNotBlank() ||
       !isNeeded ||
       dateMode != DraftDateMode.TODAY ||
-      receiptPhotos.isNotEmpty()
+      receiptPhotos.isNotEmpty() ||
+      (walletId != null && walletId > 0L) ||
+      isCreditPurchase ||
+      (creditShopId != null && creditShopId > 0L) ||
+      creditItems.any { it.hasAnyText() }
 
   fun populatedFieldCount(): Int =
     listOf(
@@ -48,6 +78,8 @@ data class ExpenseDraft(
       !isNeeded,
       dateMode != DraftDateMode.TODAY,
       receiptPhotos.isNotEmpty(),
+      isCreditPurchase,
+      creditItems.any { it.hasAnyText() },
     ).count { it }
 
   fun resolvedDateIso(todayIso: String = BengaliFormatters.currentDateIso()): String {
@@ -66,8 +98,11 @@ data class ExpenseDraft(
     val sameCat =
       (categoryId != null && categoryId > 0L && expense.categoryId == categoryId) ||
         categoryKey == expense.category
+    val sameWallet = walletId == null || walletId == expense.walletId
     return amountText == expAmountText &&
       sameCat &&
+      sameWallet &&
+      isCreditPurchase == expense.isCreditPurchase &&
       itemName == expense.itemName &&
       place == expense.place &&
       note == expense.note &&
@@ -92,6 +127,28 @@ object ExpenseDraftCodec {
       if (draft.receiptPhotos.isNotEmpty()) {
         put("receiptPhotosJson", ReceiptPhotoAttachmentCodec.encodeList(draft.receiptPhotos))
       }
+      if (draft.walletId != null && draft.walletId > 0L) {
+        put("walletId", draft.walletId)
+      }
+      if (draft.isCreditPurchase) {
+        put("isCreditPurchase", true)
+      }
+      if (draft.creditShopId != null && draft.creditShopId > 0L) {
+        put("creditShopId", draft.creditShopId)
+      }
+      if (draft.creditItems.isNotEmpty()) {
+        val arr = JSONArray()
+        draft.creditItems.forEach { line ->
+          arr.put(
+            JSONObject().apply {
+              put("itemName", line.itemName)
+              put("quantityText", line.quantityText)
+              put("unitPriceText", line.unitPriceText)
+            }
+          )
+        }
+        put("creditItems", arr)
+      }
       put("updatedAt", draft.updatedAt)
     }
 
@@ -104,6 +161,30 @@ object ExpenseDraftCodec {
       else obj.optLong("categoryId", 0L).takeIf { it > 0L }
     val photos =
       ReceiptPhotoAttachmentCodec.decodeList(obj.optString("receiptPhotosJson", ""))
+    val rawWalletId =
+      if (obj.isNull("walletId")) null
+      else obj.optLong("walletId", 0L).takeIf { it > 0L }
+    val rawCreditShopId =
+      if (obj.isNull("creditShopId")) null
+      else obj.optLong("creditShopId", 0L).takeIf { it > 0L }
+    val creditItemsArr = obj.optJSONArray("creditItems")
+    val creditItems =
+      if (creditItemsArr != null) {
+        buildList {
+          for (i in 0 until creditItemsArr.length()) {
+            val itemObj = creditItemsArr.optJSONObject(i) ?: continue
+            add(
+              CreditPurchaseItemDraft(
+                itemName = itemObj.optString("itemName", ""),
+                quantityText = itemObj.optString("quantityText", "1"),
+                unitPriceText = itemObj.optString("unitPriceText", ""),
+              )
+            )
+          }
+        }
+      } else {
+        emptyList()
+      }
     return ExpenseDraft(
       amountText = obj.optString("amountText", ""),
       categoryKey = rawCat,
@@ -115,6 +196,10 @@ object ExpenseDraftCodec {
       dateMode = DraftDateMode.fromKey(obj.optString("dateMode", DraftDateMode.TODAY.key)),
       dateIso = obj.optString("dateIso", ""),
       receiptPhotos = photos,
+      walletId = rawWalletId,
+      isCreditPurchase = obj.optBoolean("isCreditPurchase", false),
+      creditShopId = rawCreditShopId,
+      creditItems = creditItems,
       updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
     )
   }
@@ -135,6 +220,7 @@ data class IncomeDraft(
   val note: String = "",
   val dateMode: DraftDateMode = DraftDateMode.TODAY,
   val dateIso: String = "",
+  val walletId: Long? = null,
   val updatedAt: Long = System.currentTimeMillis(),
 ) {
   fun hasAnyUserData(): Boolean =
@@ -143,7 +229,8 @@ data class IncomeDraft(
       (categoryId != null && categoryId > 0L) ||
       sourceName.isNotBlank() ||
       note.isNotBlank() ||
-      dateMode != DraftDateMode.TODAY
+      dateMode != DraftDateMode.TODAY ||
+      (walletId != null && walletId > 0L)
 
   fun populatedFieldCount(): Int =
     listOf(
@@ -170,8 +257,10 @@ data class IncomeDraft(
     val sameCat =
       (categoryId != null && categoryId > 0L && income.categoryId == categoryId) ||
         categoryKey == income.category
+    val sameWallet = walletId == null || walletId == income.walletId
     return amountText == incAmountText &&
       sameCat &&
+      sameWallet &&
       sourceName == income.sourceName &&
       note == income.note &&
       resolvedDate == income.dateIso
@@ -188,6 +277,9 @@ object IncomeDraftCodec {
       put("note", draft.note)
       put("dateMode", draft.dateMode.key)
       put("dateIso", draft.dateIso)
+      if (draft.walletId != null && draft.walletId > 0L) {
+        put("walletId", draft.walletId)
+      }
       put("updatedAt", draft.updatedAt)
     }
 
@@ -198,6 +290,9 @@ object IncomeDraftCodec {
     val rawCatId =
       if (obj.isNull("categoryId")) null
       else obj.optLong("categoryId", 0L).takeIf { it > 0L }
+    val rawWalletId =
+      if (obj.isNull("walletId")) null
+      else obj.optLong("walletId", 0L).takeIf { it > 0L }
     return IncomeDraft(
       amountText = obj.optString("amountText", ""),
       categoryKey = rawCat,
@@ -206,6 +301,7 @@ object IncomeDraftCodec {
       note = obj.optString("note", ""),
       dateMode = DraftDateMode.fromKey(obj.optString("dateMode", DraftDateMode.TODAY.key)),
       dateIso = obj.optString("dateIso", ""),
+      walletId = rawWalletId,
       updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
     )
   }

@@ -93,6 +93,8 @@ fun MonthlyReportScreen(
   onOpenPeriodHistory: () -> Unit = {},
   onOpenYearlyReport: () -> Unit = {},
   onOpenSearch: () -> Unit = {},
+  onOpenShops: () -> Unit = {},
+  onOpenPayShops: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val strings = LocalAppStrings.current
@@ -355,28 +357,150 @@ fun MonthlyReportScreen(
               ),
             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
           ) {
-            Row(
+            Column(
               modifier = Modifier.fillMaxWidth().padding(14.dp),
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-              ReportMiniStat(
-                label = strings.monthlyIncomeLabel,
-                value = BengaliFormatters.formatTakaMasked(uiState.monthlyIncomeTotal, hideBalance, language = lang),
-                valueColor = semantic.neededContent,
-                modifier = Modifier.weight(1f),
-              )
-              ReportMiniStat(
-                label = strings.monthlySavingsLabel,
-                value = BengaliFormatters.formatTakaMasked(uiState.monthlySavings, hideBalance, language = lang),
-                valueColor = savingsColor,
-                modifier = Modifier.weight(1f),
-              )
-              ReportMiniStat(
-                label = strings.savingsPercentLabel,
-                value = BengaliFormatters.formatPercentBengali(uiState.monthlySavingsPercent, lang),
-                valueColor = savingsColor,
-                modifier = Modifier.weight(0.85f),
-              )
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                ReportMiniStat(
+                  label = strings.monthlyIncomeLabel,
+                  value = BengaliFormatters.formatTakaMasked(uiState.monthlyIncomeTotal, hideBalance, language = lang),
+                  valueColor = semantic.neededContent,
+                  modifier = Modifier.weight(1f),
+                )
+                ReportMiniStat(
+                  label = strings.monthlySavingsLabel,
+                  value = BengaliFormatters.formatTakaMasked(uiState.monthlySavings, hideBalance, language = lang),
+                  valueColor = savingsColor,
+                  modifier = Modifier.weight(1f),
+                )
+                ReportMiniStat(
+                  label = strings.savingsPercentLabel,
+                  value = BengaliFormatters.formatPercentBengali(uiState.monthlySavingsPercent, lang),
+                  valueColor = savingsColor,
+                  modifier = Modifier.weight(0.85f),
+                )
+              }
+              if (uiState.periodSavingsDeposited > 0.0 ||
+                uiState.selectedPeriodCreditSpent > 0.0 ||
+                uiState.selectedPeriodCashSpent > 0.0
+              ) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                if (uiState.periodSavingsDeposited > 0.0) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                  ) {
+                    Text(
+                      text = strings.periodSavingsLabel,
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                      text =
+                        BengaliFormatters.formatTakaMasked(
+                          uiState.periodSavingsDeposited,
+                          hideBalance,
+                          language = lang,
+                        ),
+                      style = MaterialTheme.typography.bodySmall,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.primary,
+                    )
+                  }
+                }
+                if (uiState.selectedPeriodCreditSpent > 0.0) {
+                  val creditStr =
+                    BengaliFormatters.formatTakaMasked(
+                      uiState.selectedPeriodCreditSpent,
+                      hideBalance,
+                      language = lang,
+                    )
+                  val cashStr =
+                    BengaliFormatters.formatTakaMasked(
+                      uiState.selectedPeriodCashSpent,
+                      hideBalance,
+                      language = lang,
+                    )
+                  Text(
+                    text = String.format(strings.periodCreditCashSplitFormat, creditStr, cashStr),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = semantic.warningContent,
+                  )
+                }
+              }
+            }
+          }
+        }
+
+        if (uiState.shopOverview.totalOwed > 0.001 || uiState.shopOverview.activeSummaries.isNotEmpty()) {
+          item(key = "report_shop_credit_summary") {
+            Card(
+              modifier = Modifier.fillMaxWidth().testTag("report_shop_credit_card"),
+              shape = RoundedCornerShape(20.dp),
+              colors =
+                CardDefaults.cardColors(
+                  containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                ),
+            ) {
+              Column(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Text(
+                    text = strings.shopCreditCardTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                  )
+                  Text(
+                    text =
+                      BengaliFormatters.formatTakaMasked(
+                        uiState.shopOverview.totalOwed,
+                        hideBalance,
+                        language = lang,
+                      ),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color =
+                      if (uiState.shopOverview.totalOwed > 0.001) semantic.warningContent
+                      else MaterialTheme.colorScheme.primary,
+                  )
+                }
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  OutlinedButton(
+                    onClick = onOpenShops,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f).height(44.dp),
+                  ) {
+                    Text(strings.shopCreditCardTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  }
+                  if (uiState.shopOverview.totalOwed > 0.001) {
+                    FilledTonalButton(
+                      onClick = onOpenPayShops,
+                      shape = RoundedCornerShape(12.dp),
+                      modifier = Modifier.weight(1f).height(44.dp),
+                    ) {
+                      Text(
+                        strings.payShopsAfterSalaryTitle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                  }
+                }
+              }
             }
           }
         }

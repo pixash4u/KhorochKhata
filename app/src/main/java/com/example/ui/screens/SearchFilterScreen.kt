@@ -399,6 +399,7 @@ fun SearchFilterScreen(
           items(items = results.rows, key = { it.key }) { row ->
             SearchResultItemCard(
               row = row,
+              shopName = row.expense?.let { uiState.shopOverview.shopNameByExpenseId[it.id] },
               hideBalance = hideBalance,
               neededColor = semantic.neededContent,
               onClick = {
@@ -459,13 +460,17 @@ fun SearchFilterScreen(
 @Composable
 private fun SearchResultItemCard(
   row: SearchResultRow,
+  shopName: String?,
   hideBalance: Boolean,
   neededColor: Color,
   onClick: () -> Unit,
 ) {
+  val strings = LocalAppStrings.current
   val lang = LocalAppLanguage.current
+  val semantic = LocalSemanticColors.current
   val accentColor = Color(row.categoryColorHex)
   val dateStr = BengaliFormatters.formatBengaliShortDate(row.dateIso, lang)
+  val isCredit = row.expense?.isCreditPurchase == true
 
   Surface(
     onClick = onClick,
@@ -494,15 +499,38 @@ private fun SearchResultItemCard(
       }
 
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Text(
+            text = row.title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+          )
+          if (isCredit) {
+            Surface(
+              color = semantic.warningContainer,
+              shape = androidx.compose.foundation.shape.CircleShape,
+            ) {
+              Text(
+                text = strings.onCreditBadgeLabel,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = semantic.warningContent,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+              )
+            }
+          }
+        }
+        val subtitleFull =
+          listOfNotNull(row.subtitle, shopName?.takeIf { it.isNotBlank() }, dateStr)
+            .joinToString(" · ")
         Text(
-          text = row.title,
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-          text = "${row.subtitle} · $dateStr",
+          text = subtitleFull,
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 1,

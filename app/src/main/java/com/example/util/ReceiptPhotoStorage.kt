@@ -7,9 +7,11 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import androidx.core.content.FileProvider
+import com.example.data.DebtEntity
 import com.example.data.ExpenseEntity
 import com.example.data.ReceiptPhotoAttachment
 import com.example.data.ReceiptPhotoAttachmentCodec
+import com.example.data.ShopEntity
 import com.example.ui.theme.AppLanguage
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -266,6 +268,8 @@ object ReceiptPhotoStorage {
     jsonContent: String,
     expenses: List<ExpenseEntity>,
     outputStream: OutputStream,
+    debts: List<DebtEntity> = emptyList(),
+    shops: List<ShopEntity> = emptyList(),
   ) {
     val addedNames = hashSetOf<String>()
     ZipOutputStream(outputStream.buffered()).use { zos ->
@@ -273,26 +277,28 @@ object ReceiptPhotoStorage {
       zos.write(jsonContent.toByteArray(Charsets.UTF_8))
       zos.closeEntry()
 
-      expenses.forEach { expense ->
-        expense.receiptPhotos.forEach { attachment ->
-          val photoFile = resolveExistingPhotoFile(context, attachment)
-          val safePhotoName = File(attachment.fileName.ifBlank { photoFile?.name.orEmpty() }).name
-          if (photoFile != null && photoFile.exists() && safePhotoName.isNotBlank() &&
-            addedNames.add(safePhotoName)
-          ) {
-            zos.putNextEntry(ZipEntry("$RECEIPT_PHOTOS_DIR/$safePhotoName"))
-            photoFile.inputStream().use { it.copyTo(zos) }
-            zos.closeEntry()
-          }
-          val thumbFile = resolveExistingThumbFile(context, attachment)
-          val thumbName = thumbFileNameFor(safePhotoName)
-          if (thumbFile != null && thumbFile.exists() && thumbFile != photoFile &&
-            addedNames.add(thumbName)
-          ) {
-            zos.putNextEntry(ZipEntry("$RECEIPT_PHOTOS_DIR/$thumbName"))
-            thumbFile.inputStream().use { it.copyTo(zos) }
-            zos.closeEntry()
-          }
+      val allAttachments =
+        expenses.flatMap { it.receiptPhotos } +
+          debts.flatMap { it.photos } +
+          shops.flatMap { it.photos }
+      allAttachments.forEach { attachment ->
+        val photoFile = resolveExistingPhotoFile(context, attachment)
+        val safePhotoName = File(attachment.fileName.ifBlank { photoFile?.name.orEmpty() }).name
+        if (photoFile != null && photoFile.exists() && safePhotoName.isNotBlank() &&
+          addedNames.add(safePhotoName)
+        ) {
+          zos.putNextEntry(ZipEntry("$RECEIPT_PHOTOS_DIR/$safePhotoName"))
+          photoFile.inputStream().use { it.copyTo(zos) }
+          zos.closeEntry()
+        }
+        val thumbFile = resolveExistingThumbFile(context, attachment)
+        val thumbName = thumbFileNameFor(safePhotoName)
+        if (thumbFile != null && thumbFile.exists() && thumbFile != photoFile &&
+          addedNames.add(thumbName)
+        ) {
+          zos.putNextEntry(ZipEntry("$RECEIPT_PHOTOS_DIR/$thumbName"))
+          thumbFile.inputStream().use { it.copyTo(zos) }
+          zos.closeEntry()
         }
       }
       zos.flush()

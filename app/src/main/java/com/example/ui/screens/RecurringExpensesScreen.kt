@@ -83,6 +83,7 @@ import com.example.data.CategoryItem
 import com.example.data.ExpenseCategory
 import com.example.data.RecurringFrequency
 import com.example.data.RecurringRuleEntity
+import com.example.data.WalletEntity
 import com.example.ui.theme.AppLanguage
 import com.example.ui.theme.AppStrings
 import com.example.ui.theme.LocalAppLanguage
@@ -113,6 +114,7 @@ fun RecurringExpensesScreen(
     endDateIso: String?,
     remindDaysBefore: Int,
     isPaused: Boolean,
+    walletId: Long,
   ) -> Unit,
   onTogglePaused: (ruleId: Long, isPaused: Boolean) -> Unit,
   onDeleteRule: (ruleId: Long, deletePastAutoCreatedEntries: Boolean) -> Unit,
@@ -230,10 +232,18 @@ fun RecurringExpensesScreen(
   }
 
   if (showRuleSheet) {
+    val activeWallets =
+      remember(uiState.walletOverview.activeSummaries) {
+        uiState.walletOverview.activeSummaries.map { it.wallet }.ifEmpty {
+          listOf(WalletEntity.defaultCashWallet())
+        }
+      }
     RecurringRuleEditorSheet(
       editingRule = editingRule,
       categories = uiState.entryCategories,
       fullCategories = uiState.categories,
+      wallets = activeWallets,
+      defaultWalletId = uiState.lastUsedWalletId,
       todayIso = uiState.todayIso,
       onDismiss = {
         showRuleSheet = false
@@ -252,6 +262,7 @@ fun RecurringExpensesScreen(
         startDateIso,
         endDateIso,
         remindDaysBefore,
+        walletId,
         ->
         onSaveRule(
           editingRule?.id,
@@ -268,6 +279,7 @@ fun RecurringExpensesScreen(
           endDateIso,
           remindDaysBefore,
           editingRule?.isPaused ?: false,
+          walletId,
         )
         showRuleSheet = false
         editingRule = null
@@ -514,6 +526,8 @@ private fun RecurringRuleEditorSheet(
   editingRule: RecurringRuleEntity?,
   categories: List<CategoryItem>,
   fullCategories: List<CategoryItem>,
+  wallets: List<WalletEntity>,
+  defaultWalletId: Long,
   todayIso: String,
   onDismiss: () -> Unit,
   onSave: (
@@ -529,6 +543,7 @@ private fun RecurringRuleEditorSheet(
     startDateIso: String,
     endDateIso: String?,
     remindDaysBefore: Int,
+    walletId: Long,
   ) -> Unit,
 ) {
   val strings = LocalAppStrings.current
@@ -554,6 +569,12 @@ private fun RecurringRuleEditorSheet(
         editingRule?.category
           ?: categories.firstOrNull()?.key
           ?: ExpenseCategory.BILLS.name
+      )
+    }
+  var selectedWalletId by
+    remember(editingRule?.id, defaultWalletId) {
+      androidx.compose.runtime.mutableLongStateOf(
+        editingRule?.walletId ?: defaultWalletId
       )
     }
   var placeText by remember(editingRule?.id) { mutableStateOf(editingRule?.place ?: "") }
@@ -675,6 +696,26 @@ private fun RecurringRuleEditorSheet(
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("recurring_place_input"),
         )
+
+        if (wallets.isNotEmpty()) {
+          Text(
+            text = strings.walletChipLabel,
+            style = MaterialTheme.typography.titleSmall,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            wallets.forEach { w ->
+              FilterChip(
+                selected = selectedWalletId == w.id,
+                onClick = { selectedWalletId = w.id },
+                label = { Text(w.name) },
+                modifier = Modifier.testTag("recurring_wallet_${w.id}"),
+              )
+            }
+          }
+        }
 
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -857,6 +898,7 @@ private fun RecurringRuleEditorSheet(
               startDateIso,
               endDateIso,
               remindDaysBefore,
+              selectedWalletId,
             )
           }
         },

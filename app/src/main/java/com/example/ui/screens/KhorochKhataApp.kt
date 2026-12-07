@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.PieChart
@@ -90,14 +92,17 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.example.data.CategoryCatalog
 import com.example.data.ExpenseEntity
 import com.example.data.IncomeEntity
 import com.example.data.ShoppingItemEntity
+import com.example.data.WalletEntity
 import com.example.ui.components.BudgetSetDialog
 import com.example.ui.components.ClosePeriodSheet
 import com.example.ui.components.DeleteConfirmDialog
@@ -133,6 +138,15 @@ const val ROUTE_SEARCH = "search"
 const val ROUTE_PERIOD_HISTORY = "period_history"
 const val ROUTE_YEARLY_REPORT = "yearly_report"
 const val ROUTE_CSV_IMPORT = "csv_import"
+const val ROUTE_AMAR_TAKA = "amar_taka"
+const val ROUTE_WALLETS = "wallets"
+const val ROUTE_WALLET_DETAIL = "wallet_detail/{walletId}"
+const val ROUTE_SAVINGS_GOALS = "savings_goals"
+const val ROUTE_DEBTS = "debts"
+const val ROUTE_DEBT_PERSON = "debt_person/{personKey}"
+const val ROUTE_SHOPS = "shops"
+const val ROUTE_SHOP_DETAIL = "shop_detail/{shopId}"
+const val ROUTE_PAY_SHOPS = "pay_shops"
 
 private data class NavDestinationItem(
   val route: String,
@@ -191,6 +205,7 @@ fun KhorochKhataApp(
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val pdfReportState by viewModel.pdfReportState.collectAsStateWithLifecycle()
   val yearlyPdfReportState by viewModel.yearlyPdfReportState.collectAsStateWithLifecycle()
+  val shopPdfReportState by viewModel.shopStatementPdfState.collectAsStateWithLifecycle()
   val systemDark = isSystemInDarkTheme()
   val isDark = uiState.isDarkModePreference ?: systemDark
   val lifecycleOwner = LocalLifecycleOwner.current
@@ -399,16 +414,17 @@ fun KhorochKhataApp(
 
     LaunchedEffect(requestedRoute, uiState.isSecurityInitialized, uiState.isAppUnlocked) {
       if (requestedRoute != null && uiState.isSecurityInitialized && uiState.isAppUnlocked) {
-        val target =
-          when (requestedRoute) {
-            ROUTE_TASKS -> ROUTE_TASKS
-            ROUTE_SHOPPING -> ROUTE_SHOPPING
-            ROUTE_REPORT -> ROUTE_REPORT
-            ROUTE_SETTINGS -> ROUTE_SETTINGS
-            else -> null
-          }
-        if (target != null) {
-          navigateToTab(target)
+        when (requestedRoute) {
+          ROUTE_HOME, ROUTE_TASKS, ROUTE_SHOPPING, ROUTE_REPORT, ROUTE_SETTINGS ->
+            navigateToTab(requestedRoute)
+          ROUTE_RECURRING,
+          ROUTE_AMAR_TAKA,
+          ROUTE_WALLETS,
+          ROUTE_SAVINGS_GOALS,
+          ROUTE_DEBTS,
+          ROUTE_SHOPS,
+          ROUTE_PAY_SHOPS ->
+            navController.navigate(requestedRoute) { launchSingleTop = true }
         }
         onConsumeRequestedRoute()
       }
@@ -464,7 +480,16 @@ fun KhorochKhataApp(
           currentRoute == ROUTE_SEARCH ||
           currentRoute == ROUTE_PERIOD_HISTORY ||
           currentRoute == ROUTE_YEARLY_REPORT ||
-          currentRoute == ROUTE_CSV_IMPORT
+          currentRoute == ROUTE_CSV_IMPORT ||
+          currentRoute == ROUTE_AMAR_TAKA ||
+          currentRoute == ROUTE_WALLETS ||
+          currentRoute.startsWith("wallet_detail/") ||
+          currentRoute == ROUTE_SAVINGS_GOALS ||
+          currentRoute == ROUTE_DEBTS ||
+          currentRoute.startsWith("debt_person/") ||
+          currentRoute == ROUTE_SHOPS ||
+          currentRoute.startsWith("shop_detail/") ||
+          currentRoute == ROUTE_PAY_SHOPS
 
       Row(modifier = Modifier.fillMaxSize()) {
         if (useNavigationRail && !isFullScreenProfile) {
@@ -550,6 +575,21 @@ fun KhorochKhataApp(
                     titleContentColor = MaterialTheme.colorScheme.onBackground,
                   ),
                 actions = {
+                  if (currentRoute == ROUTE_HOME) {
+                    IconButton(
+                      onClick = {
+                        navController.navigate(ROUTE_AMAR_TAKA) { launchSingleTop = true }
+                      },
+                      modifier =
+                        Modifier.minimumInteractiveComponentSize().testTag("home_amar_taka_button"),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.AccountBalanceWallet,
+                        contentDescription = strings.amarTakaTitle,
+                        tint = MaterialTheme.colorScheme.primary,
+                      )
+                    }
+                  }
                   IconButton(
                     onClick = {
                       navController.navigate(ROUTE_SEARCH) { launchSingleTop = true }
@@ -788,6 +828,12 @@ fun KhorochKhataApp(
                 onOpenSearch = {
                   navController.navigate(ROUTE_SEARCH) { launchSingleTop = true }
                 },
+                onOpenShops = {
+                  navController.navigate(ROUTE_SHOPS) { launchSingleTop = true }
+                },
+                onOpenPayShops = {
+                  navController.navigate(ROUTE_PAY_SHOPS) { launchSingleTop = true }
+                },
               )
             }
             composable(ROUTE_SETTINGS) {
@@ -957,6 +1003,192 @@ fun KhorochKhataApp(
                 },
               )
             }
+            composable(ROUTE_AMAR_TAKA) {
+              AmarTakaHubScreen(
+                uiState = uiState,
+                onNavigateBack = { navController.popBackStack() },
+                onToggleBalanceHidden = viewModel::toggleBalanceHidden,
+                onOpenWallets = {
+                  navController.navigate(ROUTE_WALLETS) { launchSingleTop = true }
+                },
+                onOpenSavingsGoals = {
+                  navController.navigate(ROUTE_SAVINGS_GOALS) { launchSingleTop = true }
+                },
+                onOpenDebts = {
+                  navController.navigate(ROUTE_DEBTS) { launchSingleTop = true }
+                },
+                onOpenShops = {
+                  navController.navigate(ROUTE_SHOPS) { launchSingleTop = true }
+                },
+              )
+            }
+            composable(ROUTE_WALLETS) {
+              WalletsScreen(
+                uiState = uiState,
+                onNavigateBack = { navController.popBackStack() },
+                onToggleBalanceHidden = viewModel::toggleBalanceHidden,
+                onOpenWalletDetail = { walletId ->
+                  navController.navigate("wallet_detail/$walletId") { launchSingleTop = true }
+                },
+                onSaveWallet = viewModel::saveWallet,
+                onSetWalletArchived = viewModel::setWalletArchived,
+                onReorderWallets = viewModel::reorderWallets,
+                onTransfer = { fromId, toId, amount, fee, dateIso, note ->
+                  viewModel.saveWalletTransfer(
+                    fromWalletId = fromId,
+                    toWalletId = toId,
+                    amount = amount,
+                    fee = fee,
+                    dateIso = dateIso,
+                    note = note,
+                  )
+                },
+              )
+            }
+            composable(
+              route = ROUTE_WALLET_DETAIL,
+              arguments = listOf(navArgument("walletId") { type = NavType.LongType }),
+            ) { entry ->
+              val walletId = entry.arguments?.getLong("walletId") ?: WalletEntity.DEFAULT_WALLET_ID
+              WalletDetailScreen(
+                walletId = walletId,
+                uiState = uiState,
+                onLoadLedger = viewModel::buildWalletLedger,
+                onDeleteTransfer = viewModel::deleteWalletTransfer,
+                onNavigateBack = { navController.popBackStack() },
+              )
+            }
+            composable(ROUTE_SAVINGS_GOALS) {
+              SavingsGoalsScreen(
+                uiState = uiState,
+                onNavigateBack = { navController.popBackStack() },
+                onToggleBalanceHidden = viewModel::toggleBalanceHidden,
+                onSaveGoal = viewModel::saveSavingsGoal,
+                onSaveTransaction = { goalId, txType, walletId, amount, dateIso, note ->
+                  viewModel.saveSavingsTransaction(
+                    goalId = goalId,
+                    txType = txType,
+                    walletId = walletId,
+                    amount = amount,
+                    dateIso = dateIso,
+                    note = note,
+                  )
+                },
+                onDeleteTransaction = viewModel::deleteSavingsTransaction,
+                onSetCompleted = viewModel::setSavingsGoalCompleted,
+                onSetArchived = viewModel::setSavingsGoalArchived,
+                onDeleteGoal = viewModel::deleteSavingsGoal,
+              )
+            }
+            composable(ROUTE_DEBTS) {
+              DebtLedgerScreen(
+                uiState = uiState,
+                onNavigateBack = { navController.popBackStack() },
+                onToggleBalanceHidden = viewModel::toggleBalanceHidden,
+                onSetFilter = viewModel::setDebtFilter,
+                onSearchQueryChange = viewModel::setDebtSearchQuery,
+                onOpenPerson = { personKey ->
+                  navController.navigate("debt_person/${Uri.encode(personKey)}") {
+                    launchSingleTop = true
+                  }
+                },
+                onSaveDebt = viewModel::saveDebt,
+                onSuppressNextAutoLock = viewModel::suppressNextAutoLock,
+              )
+            }
+            composable(
+              route = ROUTE_DEBT_PERSON,
+              arguments = listOf(navArgument("personKey") { type = NavType.StringType }),
+            ) { entry ->
+              val encodedKey = entry.arguments?.getString("personKey").orEmpty()
+              val personKey = Uri.decode(encodedKey)
+              DebtPersonDetailScreen(
+                personKey = personKey,
+                uiState = uiState,
+                onFormatShareText = viewModel::formatDebtShareText,
+                onSaveDebt = viewModel::saveDebt,
+                onDeleteDebt = { debt -> viewModel.deleteDebt(debt.id) },
+                onSaveRepayment = viewModel::saveDebtRepayment,
+                onDeletePayment = viewModel::deleteDebtPayment,
+                onSuppressNextAutoLock = viewModel::suppressNextAutoLock,
+                onNavigateBack = { navController.popBackStack() },
+              )
+            }
+            composable(ROUTE_SHOPS) {
+              ShopsScreen(
+                uiState = uiState,
+                onNavigateBack = { navController.popBackStack() },
+                onToggleBalanceHidden = viewModel::toggleBalanceHidden,
+                onSearchQueryChange = viewModel::setShopSearchQuery,
+                onOpenShopDetail = { shopId ->
+                  navController.navigate("shop_detail/$shopId") { launchSingleTop = true }
+                },
+                onOpenPayShopsAfterSalary = {
+                  navController.navigate(ROUTE_PAY_SHOPS) { launchSingleTop = true }
+                },
+                onSaveShop = { editingId, name, type, phone, creditLimit, dueDateIso, notes, photos ->
+                  viewModel.saveShop(
+                    editingId = editingId,
+                    name = name,
+                    type = type,
+                    phone = phone,
+                    creditLimit = creditLimit,
+                    dueDateIso = dueDateIso,
+                    notes = notes,
+                    photos = photos,
+                  )
+                },
+                onSuppressNextAutoLock = viewModel::suppressNextAutoLock,
+              )
+            }
+            composable(
+              route = ROUTE_SHOP_DETAIL,
+              arguments = listOf(navArgument("shopId") { type = NavType.LongType }),
+            ) { entry ->
+              val shopId = entry.arguments?.getLong("shopId") ?: 0L
+              ShopDetailScreen(
+                shopId = shopId,
+                uiState = uiState,
+                shopPdfState = shopPdfReportState,
+                onNavigateBack = { navController.popBackStack() },
+                onSaveShop = { editingId, name, type, phone, creditLimit, dueDateIso, notes, photos ->
+                  viewModel.saveShop(
+                    editingId = editingId,
+                    name = name,
+                    type = type,
+                    phone = phone,
+                    creditLimit = creditLimit,
+                    dueDateIso = dueDateIso,
+                    notes = notes,
+                    photos = photos,
+                  )
+                },
+                onSetArchived = viewModel::setShopArchived,
+                onDeleteShop = { id ->
+                  viewModel.deleteShop(id)
+                  navController.popBackStack()
+                },
+                onSavePayment = viewModel::saveShopPayment,
+                onDeletePayment = viewModel::deleteShopPayment,
+                onEditExpense = { exp ->
+                  editingIncome = null
+                  editingExpense = exp
+                  showExpenseSheet = true
+                },
+                onFormatShareText = viewModel::formatShopShareText,
+                onGenerateShopPdf = { summary -> viewModel.generateShopStatementPdf(context, summary) },
+                onResetShopPdf = viewModel::resetShopStatementPdfState,
+                onNotifyMessage = viewModel::notifySnackbarMessage,
+                onSuppressNextAutoLock = viewModel::suppressNextAutoLock,
+              )
+            }
+            composable(ROUTE_PAY_SHOPS) {
+              PayShopsAfterSalaryScreen(
+                uiState = uiState,
+                onNavigateBack = { navController.popBackStack() },
+                onConfirmBatchPay = viewModel::payMultipleShopsBatch,
+              )
+            }
           }
         }
       }
@@ -1060,6 +1292,76 @@ fun KhorochKhataApp(
             editingIncome = null
           },
           onSuppressNextAutoLock = viewModel::suppressNextAutoLock,
+          wallets =
+            uiState.walletOverview.activeSummaries
+              .map { it.wallet }
+              .ifEmpty { listOf(WalletEntity.defaultCashWallet()) },
+          lastUsedWalletId = uiState.lastUsedWalletId,
+          shops = uiState.shopOverview.activeSummaries.map { it.shop },
+          creditItemSuggestions = uiState.creditItemSuggestions,
+          onLoadCreditDetails = viewModel::loadCreditDetailsForExpense,
+          onCreateQuickShop = { name, type, phone, limit, onCreated ->
+            viewModel.saveShop(
+              editingId = null,
+              name = name,
+              type = type,
+              phone = phone,
+              creditLimit = limit,
+              dueDateIso = null,
+              notes = "",
+              photos = emptyList(),
+              onSaved = onCreated,
+            )
+          },
+          onSaveExpenseFull = {
+            id,
+            amount,
+            itemName,
+            categoryKey,
+            place,
+            note,
+            dateIso,
+            isNeeded,
+            repeatMonthly,
+            receiptPhotos,
+            walletId,
+            isCreditPurchase,
+            creditShopId,
+            creditItems ->
+            viewModel.saveExpense(
+              editingId = id,
+              amount = amount,
+              itemName = itemName,
+              categoryKey = categoryKey,
+              place = place,
+              note = note,
+              dateIso = dateIso,
+              isNeeded = isNeeded,
+              repeatMonthly = repeatMonthly,
+              receiptPhotos = receiptPhotos,
+              walletId = walletId,
+              isCreditPurchase = isCreditPurchase,
+              creditShopId = creditShopId,
+              creditItems = creditItems,
+            )
+            showExpenseSheet = false
+            editingExpense = null
+            editingIncome = null
+          },
+          onSaveIncomeWithWallet = { id, amount, sourceName, categoryKey, note, dateIso, walletId ->
+            viewModel.saveIncome(
+              editingId = id,
+              amount = amount,
+              sourceName = sourceName,
+              categoryKey = categoryKey,
+              note = note,
+              dateIso = dateIso,
+              walletId = walletId,
+            )
+            showExpenseSheet = false
+            editingExpense = null
+            editingIncome = null
+          },
         )
       }
 
@@ -1100,13 +1402,14 @@ fun KhorochKhataApp(
           onShiftPeriod = viewModel::shiftSelectedPeriod,
           canPrevPeriod = uiState.canSelectPrevPeriod,
           canNextPeriod = uiState.canSelectNextPeriod,
-          onGeneratePdf = { ym, includeList, includePhotos ->
+          onGeneratePdf = { ym, includeList, includePhotos, includeAmarTaka ->
             viewModel.generateMonthlyPdfReport(
               context = context,
               yearMonth = ym,
               includeExpenseList = includeList,
               periodIdOverride = uiState.selectedPeriod.id,
               includeReceiptPhotos = includePhotos,
+              includeAmarTakaSummary = includeAmarTaka,
             )
           },
           onResetState = viewModel::resetPdfReportState,
@@ -1129,6 +1432,13 @@ fun KhorochKhataApp(
           onConfirmClose = { closingDateIso, nextBudget, carryOver ->
             viewModel.closeCurrentPeriod(closingDateIso, nextBudget, carryOver)
             showClosePeriodSheet = false
+          },
+          creditSpent = uiState.homePeriodCreditSpent,
+          cashSpent = uiState.homePeriodCashSpent,
+          shopOverview = uiState.shopOverview,
+          onNavigateToPayShops = {
+            showClosePeriodSheet = false
+            navController.navigate(ROUTE_PAY_SHOPS) { launchSingleTop = true }
           },
         )
       }

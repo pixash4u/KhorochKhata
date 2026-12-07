@@ -498,7 +498,7 @@ class ExampleRobolectricTest {
 
       val exported = repository.exportBackupJson("2026-11-18")
       val exportedRoot = org.json.JSONObject(exported)
-      assertEquals(9, exportedRoot.getInt("version"))
+      assertEquals(11, exportedRoot.getInt("version"))
       assertTrue(exportedRoot.has("todoItems"))
       assertTrue(exportedRoot.has("categories"))
       assertTrue(exportedRoot.has("incomes"))
@@ -774,7 +774,7 @@ class ExampleRobolectricTest {
 
         // Backup roundtrip preserves all Room categories and custom-key expenses
         val backupJson = repository.exportBackupJson(todayIso = today)
-        assertEquals(9, org.json.JSONObject(backupJson).getInt("version"))
+        assertEquals(11, org.json.JSONObject(backupJson).getInt("version"))
         val decoded = BackupJsonCodec.decode(backupJson).getOrThrow()
         assertEquals(18, decoded.categories.count { !it.isIncome })
         assertEquals(4, decoded.categories.count { it.isIncome })
@@ -1047,6 +1047,8 @@ class ExampleRobolectricTest {
             AppDatabase.MIGRATION_12_13,
             AppDatabase.MIGRATION_13_14,
             AppDatabase.MIGRATION_14_15,
+            AppDatabase.MIGRATION_15_16,
+            AppDatabase.MIGRATION_16_17,
           )
           .allowMainThreadQueries()
           .build()

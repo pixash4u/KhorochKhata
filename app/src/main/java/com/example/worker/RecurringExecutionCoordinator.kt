@@ -6,8 +6,10 @@ import com.example.data.AppPreferencesRepository
 import com.example.data.CategoryCatalog
 import com.example.data.ExpenseEntity
 import com.example.data.ExpenseRepository
+import com.example.data.WalletEntity
 import com.example.ui.theme.AppLanguage
 import com.example.util.BengaliFormatters
+import com.example.util.MoneyManagerEngine
 import com.example.util.PeriodAnalyticsEngine
 import com.example.util.RecurringScheduleEngine
 import com.example.util.ReminderNotificationHelper
@@ -86,6 +88,7 @@ object RecurringExecutionCoordinator {
                   isAutoCreated = true,
                   recurringRuleId = workingRule.id,
                   recurringDueDateIso = dueIso,
+                  walletId = workingRule.walletId.takeIf { it > 0L } ?: WalletEntity.DEFAULT_WALLET_ID,
                 )
               val newId = repo.saveExpense(newExpense)
               val saved = repo.getExpenseById(newId) ?: newExpense.copy(id = newId)
@@ -205,6 +208,202 @@ object RecurringExecutionCoordinator {
         prefs.markSalaryReminderSent(reminderKey)
       }
 
+      evaluateAmarTakaNotificationsLocked(
+        appCtx = appCtx,
+        repo = repo,
+        prefs = prefs,
+        todayIso = todayIso,
+        language = language,
+      )
+
       RecurringRunSummary(createdExpenseIds = createdIds, remindedRuleIds = remindedIds)
     }
+
+  suspend fun evaluateAmarTakaNotifications(
+    context: Context,
+    todayIso: String = ReminderNotificationHelper.currentDhakaDateAndTime().first,
+    databaseOverride: AppDatabase? = null,
+  ) {
+    val appCtx = context.applicationContext
+    val db = databaseOverride ?: AppDatabase.getInstance(appCtx)
+    val repo = ExpenseRepository(db)
+    val prefs = AppPreferencesRepository(appCtx)
+    val language = runCatching { prefs.appLanguage.first() }.getOrDefault(AppLanguage.BENGALI)
+    evaluateAmarTakaNotificationsLocked(
+      appCtx = appCtx,
+      repo = repo,
+      prefs = prefs,
+      todayIso = todayIso,
+      language = language,
+    )
+  }
+
+  private suspend fun evaluateAmarTakaNotificationsLocked(
+    appCtx: Context,
+    repo: ExpenseRepository,
+    prefs: AppPreferencesRepository,
+    todayIso: String,
+    language: AppLanguage,
+  ) {
+    repo.ensureDefaultWalletSeeded()
+    val wallets = repo.getAllWalletsSnapshot()
+    val expenses = repo.getAllExpensesSnapshot()
+    val incomes = repo.getAllIncomesSnapshot()
+    val transfers = repo.getAllWalletTransfersSnapshot()
+    val goals = repo.getAllSavingsGoalsSnapshot()
+    val savingsTxs = repo.getAllSavingsGoalTransactionsSnapshot()
+    val debts = repo.getAllDebtsSnapshot()
+    val debtPayments = repo.getAllDebtPaymentsSnapshot()
+    val shops = repo.getAllShopsSnapshot()
+    val creditPurchases = repo.getAllCreditPurchasesSnapshot()
+    val creditItems = repo.getAllCreditPurchaseItemsSnapshot()
+    val shopPayments = repo.getAllShopPaymentsSnapshot()
+
+    // 1. Wallet low-balance alerts (with recovery clear so future drops alert again)
+    val walletOverview =
+      MoneyManagerEngine.computeWalletOverview(
+        wallets = wallets,
+        expenses = expenses,
+        incomes = incomes,
+        transfers = transfers,
+        savingsTransactions = savingsTxs,
+        debts = debts,
+        debtPayments = debtPayments,
+        shopPayments = shopPayments,
+      )
+    val triggeredWalletKeys =
+      runCatching { prefs.triggeredWalletLowBalanceAlerts.first() }.getOrDefault(emptySet())
+    MoneyManagerEngine.findWalletsRecoveredAboveThreshold(
+      summaries = walletOverview.allSummaries,
+      alreadyTriggeredKeys = triggeredWalletKeys,
+    ).forEach { recoveredKey ->
+      prefs.clearWalletLowBalanceAlertKey(recoveredKey)
+    }
+    val updatedTriggeredKeys =
+      runCatching { prefs.triggeredWalletLowBalanceAlerts.first() }.getOrDefault(emptySet())
+    MoneyManagerEngine.findDueWalletLowBalanceAlerts(
+      summaries = walletOverview.allSummaries,
+      alreadyTriggeredKeys = updatedTriggeredKeys,
+    ).forEach { lowSummary ->
+      if (prefs.markWalletLowBalanceAlertTriggered(lowSummary.wallet.id)) {
+        ReminderNotificationHelper.showWalletLowBalanceNotification(
+          context = appCtx,
+          wallet = lowSummary.wallet,
+          currentBalance = lowSummary.balance,
+          language = language,
+        )
+      }
+    }
+
+    // 2. Savings goal monthly deposit reminders
+    val goalSummaries =
+      MoneyManagerEngine.computeSavingsGoalSummaries(
+        goals = goals,
+        transactions = savingsTxs,
+        todayIso = todayIso,
+        language = language,
+      ).associateBy { it.goal.id }
+    val currentYm = BengaliFormatters.yearMonthFromDate(todayIso)
+    MoneyManagerEngine.findDueSavingsGoalReminders(goals = goals, todayIso = todayIso).forEach { goal ->
+      val saved = goalSummaries[goal.id]?.savedAmount ?: goal.startingAmount
+      ReminderNotificationHelper.showSavingsGoalReminderNotification(
+        context = appCtx,
+        goal = goal,
+        savedAmount = saved,
+        language = language,
+      )
+      repo.markSavingsGoalReminded(goal.id, currentYm)
+    }
+
+    // 3. Debt due-today / 1-day-before reminders
+    MoneyManagerEngine.findDueDebtReminders(
+      debts = debts,
+      payments = debtPayments,
+      todayIso = todayIso,
+    ).forEach { due ->
+      ReminderNotificationHelper.showDebtDueNotification(
+        context = appCtx,
+        debt = due.debt,
+        remainingAmount = due.remainingAmount,
+        isDueTodayOrOverdue = due.isDueTodayOrOverdue,
+        language = language,
+      )
+      repo.markDebtReminded(due.debt.id, due.reminderKey)
+    }
+
+    // 4. Shop credit limit alerts (80%/100% + recovery clear), due-date & salary-day reminders
+    val openPeriod = repo.getOpenPeriodSnapshot()
+    val shopOverview =
+      MoneyManagerEngine.computeShopOverview(
+        shops = shops,
+        creditPurchases = creditPurchases,
+        creditItems = creditItems,
+        shopPayments = shopPayments,
+        expenses = expenses,
+        wallets = wallets,
+        currentPeriod = openPeriod,
+        todayIso = todayIso,
+        language = language,
+      )
+    val triggeredShopKeys =
+      runCatching { prefs.triggeredShopLimitAlerts.first() }.getOrDefault(emptySet())
+    MoneyManagerEngine.findShopsRecoveredBelowLimit(
+      summaries = shopOverview.allSummaries,
+      alreadyTriggeredKeys = triggeredShopKeys,
+    ).forEach { recoveredKey ->
+      prefs.clearShopLimitAlertKey(recoveredKey)
+    }
+    val updatedShopTriggeredKeys =
+      runCatching { prefs.triggeredShopLimitAlerts.first() }.getOrDefault(emptySet())
+    MoneyManagerEngine.findDueShopLimitAlerts(
+      summaries = shopOverview.allSummaries,
+      alreadyTriggeredKeys = updatedShopTriggeredKeys,
+    ).forEach { alert ->
+      if (prefs.markShopLimitAlertTriggered(alert.alertKey)) {
+        ReminderNotificationHelper.showShopLimitAlertNotification(
+          context = appCtx,
+          shop = alert.shop,
+          owedAmount = alert.owedAmount,
+          limitAmount = alert.limitAmount,
+          thresholdPercent = alert.thresholdPercent,
+          language = language,
+        )
+      }
+    }
+
+    MoneyManagerEngine.findDueShopPaymentReminders(
+      summaries = shopOverview.allSummaries,
+      todayIso = todayIso,
+    ).forEach { due ->
+      ReminderNotificationHelper.showShopDueNotification(
+        context = appCtx,
+        shop = due.shop,
+        owedAmount = due.owedAmount,
+        isDueTodayOrOverdue = due.isDueTodayOrOverdue,
+        language = language,
+      )
+      repo.markShopReminded(due.shop.id, due.reminderKey)
+    }
+
+    val expectedSalaryDay = runCatching { prefs.expectedSalaryDay.first() }.getOrNull()
+    val salaryShopAckKey = runCatching { prefs.salaryShopReminderAckKey.first() }.getOrNull()
+    val salaryShopSnoozeIso = runCatching { prefs.salaryShopReminderSnoozeIso.first() }.getOrNull()
+    val (afterSalaryDue, cycleKey) =
+      MoneyManagerEngine.isAfterSalaryShopReminderDue(
+        openPeriod = openPeriod,
+        expectedSalaryDay = expectedSalaryDay,
+        todayIso = todayIso,
+        totalOwed = shopOverview.totalOwed,
+        lastAcknowledgedKey = salaryShopAckKey,
+        snoozedUntilIso = salaryShopSnoozeIso,
+      )
+    if (afterSalaryDue && cycleKey != null && shopOverview.totalOwed > 0.01) {
+      ReminderNotificationHelper.showAfterSalaryShopPayNotification(
+        context = appCtx,
+        totalOwed = shopOverview.totalOwed,
+        cycleKey = cycleKey,
+        language = language,
+      )
+    }
+  }
 }

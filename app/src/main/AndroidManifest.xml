@@ -44,6 +44,14 @@
             android:exported="false" />
 
         <receiver
+            android:name=".receiver.DebtReminderActionReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".receiver.ShopReminderActionReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".receiver.BootCompletedReceiver"
             android:exported="true">
             <intent-filter>

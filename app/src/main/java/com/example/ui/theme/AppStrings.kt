@@ -541,6 +541,148 @@ interface AppStrings {
   val csvUndoneFormat: String
   val csvNoValidRowsError: String
   val csvImportingLabel: String
+
+  // Amar Taka (Wallets, Savings Goals, Debt Ledger)
+  val includeAmarTakaPdfLabel: String
+  val amarTakaTitle: String
+  val amarTakaSubtitle: String
+  val walletsCardTitle: String
+  val savingsGoalsCardTitle: String
+  val debtsCardTitle: String
+  val totalWalletBalanceLabel: String
+  val activeGoalsSummaryFormat: String
+  val debtsHubSummaryFormat: String
+  val walletChipLabel: String
+  val addWalletButton: String
+  val newWalletTitle: String
+  val editWalletTitle: String
+  val walletNameLabel: String
+  val walletNamePlaceholder: String
+  val walletNameError: String
+  val walletTypeLabel: String
+  val openingBalanceLabel: String
+  val lowBalanceAlertLabel: String
+  val lowBalanceThresholdLabel: String
+  val archiveWalletAction: String
+  val unarchiveWalletAction: String
+  val cannotArchiveLastWalletMsg: String
+  val archivedWalletsHeading: String
+  val transferMoneyButton: String
+  val transferSheetTitle: String
+  val transferFromLabel: String
+  val transferToLabel: String
+  val transferFeeLabel: String
+  val transferSameWalletError: String
+  val walletLedgerTitle: String
+  val walletLedgerEmpty: String
+  val walletPeriodIncomeLabel: String
+  val walletPeriodExpenseLabel: String
+  val addGoalButton: String
+  val newGoalTitle: String
+  val editGoalTitle: String
+  val goalNameLabel: String
+  val goalNamePlaceholder: String
+  val goalNameError: String
+  val goalTargetAmountLabel: String
+  val goalStartingAmountLabel: String
+  val goalTargetDateLabel: String
+  val goalNoTargetDate: String
+  val goalMonthlyReminderToggle: String
+  val goalReminderDayLabel: String
+  val goalDepositButton: String
+  val goalWithdrawButton: String
+  val goalDepositTitle: String
+  val goalWithdrawTitle: String
+  val goalHistoryButton: String
+  val goalHistoryTitle: String
+  val goalCompletedCongratsBadge: String
+  val goalMarkCompletedAction: String
+  val goalReopenAction: String
+  val goalArchiveAction: String
+  val goalUnarchiveAction: String
+  val goalSavedLabel: String
+  val goalRemainingLabel: String
+  val goalsEmptyTitle: String
+  val goalsEmptyDesc: String
+  val goalCompletedSectionTitle: String
+  val addDebtButton: String
+  val newDebtTitle: String
+  val editDebtTitle: String
+  val debtTypeLent: String
+  val debtTypeBorrowed: String
+  val debtReceivableTotalLabel: String
+  val debtPayableTotalLabel: String
+  val debtPersonNameLabel: String
+  val debtPersonNamePlaceholder: String
+  val debtPersonNameError: String
+  val debtDueDateLabel: String
+  val debtNoDueDate: String
+  val debtFilterAll: String
+  val debtFilterDue: String
+  val debtFilterSettled: String
+  val debtSearchPlaceholder: String
+  val debtAddRepaymentButton: String
+  val debtRepaymentTitle: String
+  val debtPaidLabel: String
+  val debtRemainingLabel: String
+  val debtSettledBadge: String
+  val debtShareSummaryCd: String
+  val debtsEmptyTitle: String
+  val debtsEmptyDesc: String
+  val debtPaymentsHistoryTitle: String
+  val periodSavingsLabel: String
+
+  // Shop Credit Ledger (দোকান বাকি খাতা)
+  val shopCreditCardTitle: String
+  val shopTotalOwedBannerFormat: String
+  val shopsSearchPlaceholder: String
+  val shopsEmptyTitle: String
+  val shopsEmptyDesc: String
+  val addShopButton: String
+  val newShopTitle: String
+  val editShopTitle: String
+  val shopNameLabel: String
+  val shopNamePlaceholder: String
+  val shopNameError: String
+  val shopTypeLabel: String
+  val shopPhoneLabel: String
+  val shopCreditLimitLabel: String
+  val shopDueDateLabel: String
+  val shopNoDueDate: String
+  val shopNotesLabel: String
+  val archivedShopsHeading: String
+  val archiveShopAction: String
+  val unarchiveShopAction: String
+  val deleteShopConfirmTitle: String
+  val deleteShopConfirmMsg: String
+  val shopOwedLabel: String
+  val shopPurchasedThisPeriodLabel: String
+  val shopTotalPaidLabel: String
+  val shopPurchaseCountLabel: String
+  val shopTimelineTitle: String
+  val shopTimelineEmpty: String
+  val payShopCreditButton: String
+  val sendShopStatementButton: String
+  val shareShopTextOption: String
+  val shareShopPdfOption: String
+  val shopPaymentSheetTitle: String
+  val shopPaymentOverpayErrorFormat: String
+  val onCreditSwitchLabel: String
+  val onCreditBadgeLabel: String
+  val shopPickerLabel: String
+  val newShopInlineButton: String
+  val creditShopRequiredError: String
+  val creditItemsSectionLabel: String
+  val addCreditItemRowLabel: String
+  val creditItemNamePlaceholder: String
+  val creditItemQtyLabel: String
+  val creditItemUnitPriceLabel: String
+  val payShopsAfterSalaryTitle: String
+  val payShopsAfterSalarySubtitle: String
+  val payShopsConfirmButton: String
+  val payShopsNoneSelectedError: String
+  val periodCreditCashSplitFormat: String
+  val periodShopOwedSectionTitle: String
 }
 
 object BengaliStrings : AppStrings {
@@ -1065,6 +1207,146 @@ object BengaliStrings : AppStrings {
   override val csvUndoneFormat = "%1\$sটি ইমপোর্ট করা এন্ট্রি মুছে ফেলা হয়েছে"
   override val csvNoValidRowsError = "ইমপোর্ট করার মতো কোনো সঠিক সারি নেই"
   override val csvImportingLabel = "ইমপোর্ট হচ্ছে..."
+
+  override val includeAmarTakaPdfLabel = "ওয়ালেট ও ধার-দেনার সারাংশ"
+  override val amarTakaTitle = "আমার টাকা"
+  override val amarTakaSubtitle = "ওয়ালেট, সঞ্চয় লক্ষ্য, ধার-দেনা ও দোকান বাকি"
+  override val walletsCardTitle = "ওয়ালেট"
+  override val savingsGoalsCardTitle = "সঞ্চয় লক্ষ্য"
+  override val debtsCardTitle = "ধার-দেনা"
+  override val totalWalletBalanceLabel = "মোট ব্যালেন্স"
+  override val activeGoalsSummaryFormat = "%1\$sটি সক্রিয় লক্ষ্য · জমেছে %2\$s"
+  override val debtsHubSummaryFormat = "পাব %1\$s · দিতে হবে %2\$s"
+  override val walletChipLabel = "ওয়ালেট"
+  override val addWalletButton = "নতুন ওয়ালেট"
+  override val newWalletTitle = "নতুন ওয়ালেট যোগ করুন"
+  override val editWalletTitle = "ওয়ালেট সম্পাদনা"
+  override val walletNameLabel = "ওয়ালেটের নাম *"
+  override val walletNamePlaceholder = "যেমন: বিকাশ, ডাচ-বাংলা, মানিব্যাগ"
+  override val walletNameError = "ওয়ালেটের নাম লিখুন"
+  override val walletTypeLabel = "ধরন"
+  override val openingBalanceLabel = "শুরুর ব্যালেন্স (৳)"
+  override val lowBalanceAlertLabel = "কম ব্যালেন্স অ্যালার্ট"
+  override val lowBalanceThresholdLabel = "সর্বনিম্ন সীমা (৳)"
+  override val archiveWalletAction = "আর্কাইভ করুন"
+  override val unarchiveWalletAction = "সক্রিয় করুন"
+  override val cannotArchiveLastWalletMsg = "অন্তত একটি সক্রিয় ওয়ালেট রাখতে হবে"
+  override val archivedWalletsHeading = "আর্কাইভ করা ওয়ালেট"
+  override val transferMoneyButton = "ট্রান্সফার"
+  override val transferSheetTitle = "ওয়ালেট ট্রান্সফার"
+  override val transferFromLabel = "কোন ওয়ালেট থেকে"
+  override val transferToLabel = "কোন ওয়ালেটে"
+  override val transferFeeLabel = "চার্জ / ফি (ঐচ্ছিক, ৳)"
+  override val transferSameWalletError = "দুটি আলাদা ওয়ালেট নির্বাচন করুন"
+  override val walletLedgerTitle = "লেনদেনের বিবরণ"
+  override val walletLedgerEmpty = "এই ওয়ালেটে এখনও কোনো লেনদেন নেই"
+  override val walletPeriodIncomeLabel = "এই মাসে আয়"
+  override val walletPeriodExpenseLabel = "এই মাসে খরচ"
+  override val addGoalButton = "নতুন লক্ষ্য"
+  override val newGoalTitle = "নতুন সঞ্চয় লক্ষ্য"
+  override val editGoalTitle = "সঞ্চয় লক্ষ্য সম্পাদনা"
+  override val goalNameLabel = "লক্ষ্যের নাম *"
+  override val goalNamePlaceholder = "যেমন: জরুরি তহবিল, ল্যাপটপ, ভ্রমণ"
+  override val goalNameError = "লক্ষ্যের নাম লিখুন"
+  override val goalTargetAmountLabel = "মোট লক্ষ্য (৳) *"
+  override val goalStartingAmountLabel = "শুরুর জমা (ঐচ্ছিক, ৳)"
+  override val goalTargetDateLabel = "টার্গেট তারিখ (ঐচ্ছিক)"
+  override val goalNoTargetDate = "তারিখ নির্ধারিত নয়"
+  override val goalMonthlyReminderToggle = "মাসিক জমার রিমাইন্ডার"
+  override val goalReminderDayLabel = "মাসের কত তারিখ"
+  override val goalDepositButton = "জমা দিন"
+  override val goalWithdrawButton = "তুলুন"
+  override val goalDepositTitle = "লক্ষ্যে টাকা জমা দিন"
+  override val goalWithdrawTitle = "লক্ষ্য থেকে টাকা তুলুন"
+  override val goalHistoryButton = "ইতিহাস"
+  override val goalHistoryTitle = "জমা ও তোলার ইতিহাস"
+  override val goalCompletedCongratsBadge = "লক্ষ্য পূরণ হয়েছে!"
+  override val goalMarkCompletedAction = "সম্পন্ন করুন"
+  override val goalReopenAction = "আবার চালু করুন"
+  override val goalArchiveAction = "আর্কাইভ"
+  override val goalUnarchiveAction = "আর্কাইভ সরান"
+  override val goalSavedLabel = "জমেছে"
+  override val goalRemainingLabel = "বাকি"
+  override val goalsEmptyTitle = "কোনো সঞ্চয় লক্ষ্য নেই"
+  override val goalsEmptyDesc = "লক্ষ্য তৈরি করে নিয়মিত টাকা জমানোর হিসাব রাখুন।"
+  override val goalCompletedSectionTitle = "সম্পন্ন ও আর্কাইভ"
+  override val addDebtButton = "নতুন হিসাব"
+  override val newDebtTitle = "নতুন ধার-দেনার হিসাব"
+  override val editDebtTitle = "হিসাব সম্পাদনা"
+  override val debtTypeLent = "আমি দিয়েছি"
+  override val debtTypeBorrowed = "আমি নিয়েছি"
+  override val debtReceivableTotalLabel = "পাব"
+  override val debtPayableTotalLabel = "দিতে হবে"
+  override val debtPersonNameLabel = "ব্যক্তির নাম *"
+  override val debtPersonNamePlaceholder = "যেমন: রহিম, করিম ভাই"
+  override val debtPersonNameError = "ব্যক্তির নাম লিখুন"
+  override val debtDueDateLabel = "ফেরত দেওয়ার তারিখ (ঐচ্ছিক)"
+  override val debtNoDueDate = "তারিখ নির্ধারিত নয়"
+  override val debtFilterAll = "সব"
+  override val debtFilterDue = "বকেয়া"
+  override val debtFilterSettled = "নিষ্পত্তি হয়েছে"
+  override val debtSearchPlaceholder = "ব্যক্তির নাম খুঁজুন..."
+  override val debtAddRepaymentButton = "পরিশোধ"
+  override val debtRepaymentTitle = "আংশিক বা সম্পূর্ণ পরিশোধ"
+  override val debtPaidLabel = "পরিশোধিত"
+  override val debtRemainingLabel = "বাকি"
+  override val debtSettledBadge = "নিষ্পত্তি"
+  override val debtShareSummaryCd = "হিসাব শেয়ার করুন"
+  override val debtsEmptyTitle = "কোনো ধার-দেনার হিসাব নেই"
+  override val debtsEmptyDesc = "কাউকে টাকা দিলে বা কারও কাছ থেকে নিলে এখানে লিখে রাখুন।"
+  override val debtPaymentsHistoryTitle = "পরিশোধের ইতিহাস"
+  override val periodSavingsLabel = "লক্ষ্যে সঞ্চয়"
+
+  override val shopCreditCardTitle = "দোকান বাকি"
+  override val shopTotalOwedBannerFormat = "মোট বাকি %1\$s"
+  override val shopsSearchPlaceholder = "দোকানের নাম বা ধরন খুঁজুন..."
+  override val shopsEmptyTitle = "কোনো দোকানের বাকি খাতা নেই"
+  override val shopsEmptyDesc = "পাড়ার মুদি, ফার্মেসি বা সবজি দোকান যোগ করে বাকির হিসাব রাখুন।"
+  override val addShopButton = "নতুন দোকান"
+  override val newShopTitle = "নতুন দোকান যোগ করুন"
+  override val editShopTitle = "দোকানের তথ্য সম্পাদনা"
+  override val shopNameLabel = "দোকানের নাম *"
+  override val shopNamePlaceholder = "যেমন: রহিম স্টোর, করিম ফার্মেসি"
+  override val shopNameError = "দোকানের নাম লিখুন"
+  override val shopTypeLabel = "দোকানের ধরন"
+  override val shopPhoneLabel = "ফোন নম্বর (ঐচ্ছিক)"
+  override val shopCreditLimitLabel = "বাকির সীমা (ঐচ্ছিক, ৳)"
+  override val shopDueDateLabel = "শোধের তারিখ (ঐচ্ছিক)"
+  override val shopNoDueDate = "তারিখ নির্ধারিত নয়"
+  override val shopNotesLabel = "নোট (ঐচ্ছিক)"
+  override val archivedShopsHeading = "আর্কাইভ করা দোকান"
+  override val archiveShopAction = "আর্কাইভ"
+  override val unarchiveShopAction = "সক্রিয় করুন"
+  override val deleteShopConfirmTitle = "দোকানটি মুছে ফেলবেন?"
+  override val deleteShopConfirmMsg = "এই দোকানের সব বাকি কেনা ও পরিশোধের হিসাব মুছে যাবে।"
+  override val shopOwedLabel = "বাকি"
+  override val shopPurchasedThisPeriodLabel = "এই মাসে কেনা"
+  override val shopTotalPaidLabel = "মোট পরিশোধ"
+  override val shopPurchaseCountLabel = "বাকি কেনা"
+  override val shopTimelineTitle = "কেনা ও পরিশোধের তালিকা"
+  override val shopTimelineEmpty = "এই দোকানে এখনও কোনো বাকি কেনা বা পরিশোধ নেই"
+  override val payShopCreditButton = "পরিশোধ করুন"
+  override val sendShopStatementButton = "হিসাব পাঠান"
+  override val shareShopTextOption = "টেক্সট মেসেজে পাঠান"
+  override val shareShopPdfOption = "PDF হিসাব তৈরি ও শেয়ার"
+  override val shopPaymentSheetTitle = "দোকানের বাকি পরিশোধ"
+  override val shopPaymentOverpayErrorFormat = "মোট বাকি %1\$s-এর বেশি পরিশোধ করা যাবে না"
+  override val onCreditSwitchLabel = "বাকিতে"
+  override val onCreditBadgeLabel = "বাকি"
+  override val shopPickerLabel = "দোকান বাছাই করুন *"
+  override val newShopInlineButton = "+ নতুন দোকান"
+  override val creditShopRequiredError = "বাকিতে খরচের জন্য একটি দোকান বাছুন"
+  override val creditItemsSectionLabel = "জিনিসের তালিকা (ঐচ্ছিক)"
+  override val addCreditItemRowLabel = "+ জিনিস যোগ করুন"
+  override val creditItemNamePlaceholder = "যেমন: চাল, ডাল, তেল"
+  override val creditItemQtyLabel = "পরিমাণ"
+  override val creditItemUnitPriceLabel = "দর (৳)"
+  override val payShopsAfterSalaryTitle = "বেতনের পর শোধ করুন"
+  override val payShopsAfterSalarySubtitle = "যেসব দোকানে বাকি আছে, একসাথে পরিশোধ করুন"
+  override val payShopsConfirmButton = "সব নির্বাচিত পরিশোধ করুন"
+  override val payShopsNoneSelectedError = "অন্তত একটি দোকানের পরিমাণ লিখুন"
+  override val periodCreditCashSplitFormat = "বাকিতে কেনা %1\$s, নগদে %2\$s"
+  override val periodShopOwedSectionTitle = "দোকান বাকি"
 }
 
 object EnglishStrings : AppStrings {
@@ -1589,6 +1871,146 @@ object EnglishStrings : AppStrings {
   override val csvUndoneFormat = "Removed %1\$s imported entries"
   override val csvNoValidRowsError = "No valid rows to import"
   override val csvImportingLabel = "Importing..."
+
+  override val includeAmarTakaPdfLabel = "Wallets & Debt summary"
+  override val amarTakaTitle = "My Money"
+  override val amarTakaSubtitle = "Wallets, Goals, Debts & Shop Credit"
+  override val walletsCardTitle = "Wallets"
+  override val savingsGoalsCardTitle = "Savings Goals"
+  override val debtsCardTitle = "Debt Ledger"
+  override val totalWalletBalanceLabel = "Total Balance"
+  override val activeGoalsSummaryFormat = "%1\$s active · Saved %2\$s"
+  override val debtsHubSummaryFormat = "Receivable %1\$s · Payable %2\$s"
+  override val walletChipLabel = "Wallet"
+  override val addWalletButton = "New Wallet"
+  override val newWalletTitle = "Add Wallet"
+  override val editWalletTitle = "Edit Wallet"
+  override val walletNameLabel = "Wallet Name *"
+  override val walletNamePlaceholder = "e.g. bKash, City Bank, Cash"
+  override val walletNameError = "Please enter a wallet name"
+  override val walletTypeLabel = "Wallet Type"
+  override val openingBalanceLabel = "Opening Balance (৳)"
+  override val lowBalanceAlertLabel = "Low balance alert"
+  override val lowBalanceThresholdLabel = "Alert threshold (৳)"
+  override val archiveWalletAction = "Archive"
+  override val unarchiveWalletAction = "Unarchive"
+  override val cannotArchiveLastWalletMsg = "Keep at least one active wallet"
+  override val archivedWalletsHeading = "Archived Wallets"
+  override val transferMoneyButton = "Transfer"
+  override val transferSheetTitle = "Wallet Transfer"
+  override val transferFromLabel = "From Wallet"
+  override val transferToLabel = "To Wallet"
+  override val transferFeeLabel = "Transfer Fee (Optional, ৳)"
+  override val transferSameWalletError = "Choose two different wallets"
+  override val walletLedgerTitle = "Transactions"
+  override val walletLedgerEmpty = "No transactions in this wallet yet"
+  override val walletPeriodIncomeLabel = "Period Income"
+  override val walletPeriodExpenseLabel = "Period Expense"
+  override val addGoalButton = "New Goal"
+  override val newGoalTitle = "New Savings Goal"
+  override val editGoalTitle = "Edit Savings Goal"
+  override val goalNameLabel = "Goal Name *"
+  override val goalNamePlaceholder = "e.g. Emergency Fund, Laptop, Travel"
+  override val goalNameError = "Please enter a goal name"
+  override val goalTargetAmountLabel = "Target Amount (৳) *"
+  override val goalStartingAmountLabel = "Starting Amount (Optional, ৳)"
+  override val goalTargetDateLabel = "Target Date (Optional)"
+  override val goalNoTargetDate = "No target date"
+  override val goalMonthlyReminderToggle = "Monthly deposit reminder"
+  override val goalReminderDayLabel = "Day of month"
+  override val goalDepositButton = "Deposit"
+  override val goalWithdrawButton = "Withdraw"
+  override val goalDepositTitle = "Deposit to Goal"
+  override val goalWithdrawTitle = "Withdraw from Goal"
+  override val goalHistoryButton = "History"
+  override val goalHistoryTitle = "Transaction History"
+  override val goalCompletedCongratsBadge = "Goal Achieved!"
+  override val goalMarkCompletedAction = "Mark Completed"
+  override val goalReopenAction = "Reopen"
+  override val goalArchiveAction = "Archive"
+  override val goalUnarchiveAction = "Unarchive"
+  override val goalSavedLabel = "Saved"
+  override val goalRemainingLabel = "Remaining"
+  override val goalsEmptyTitle = "No savings goals yet"
+  override val goalsEmptyDesc = "Create a goal and track deposits from your wallets."
+  override val goalCompletedSectionTitle = "Completed & Archived"
+  override val addDebtButton = "New Record"
+  override val newDebtTitle = "New Debt Record"
+  override val editDebtTitle = "Edit Debt Record"
+  override val debtTypeLent = "I Lent"
+  override val debtTypeBorrowed = "I Borrowed"
+  override val debtReceivableTotalLabel = "To Receive"
+  override val debtPayableTotalLabel = "To Pay"
+  override val debtPersonNameLabel = "Person Name *"
+  override val debtPersonNamePlaceholder = "e.g. Rahim, Karim"
+  override val debtPersonNameError = "Please enter person's name"
+  override val debtDueDateLabel = "Due Date (Optional)"
+  override val debtNoDueDate = "No due date"
+  override val debtFilterAll = "All"
+  override val debtFilterDue = "Due"
+  override val debtFilterSettled = "Settled"
+  override val debtSearchPlaceholder = "Search person..."
+  override val debtAddRepaymentButton = "Repay"
+  override val debtRepaymentTitle = "Record Repayment"
+  override val debtPaidLabel = "Paid"
+  override val debtRemainingLabel = "Remaining"
+  override val debtSettledBadge = "Settled"
+  override val debtShareSummaryCd = "Share summary"
+  override val debtsEmptyTitle = "No debt records yet"
+  override val debtsEmptyDesc = "Track money lent to or borrowed from others with partial repayments."
+  override val debtPaymentsHistoryTitle = "Repayment History"
+  override val periodSavingsLabel = "Goal Savings"
+
+  override val shopCreditCardTitle = "Shop Credit"
+  override val shopTotalOwedBannerFormat = "Total Owed %1\$s"
+  override val shopsSearchPlaceholder = "Search shop name or type..."
+  override val shopsEmptyTitle = "No shop credit accounts yet"
+  override val shopsEmptyDesc = "Add local grocery, pharmacy or vegetable shops to track credit purchases."
+  override val addShopButton = "New Shop"
+  override val newShopTitle = "Add New Shop"
+  override val editShopTitle = "Edit Shop"
+  override val shopNameLabel = "Shop Name *"
+  override val shopNamePlaceholder = "e.g. Rahim Store, City Pharmacy"
+  override val shopNameError = "Please enter shop name"
+  override val shopTypeLabel = "Shop Type"
+  override val shopPhoneLabel = "Phone (Optional)"
+  override val shopCreditLimitLabel = "Credit Limit (Optional, ৳)"
+  override val shopDueDateLabel = "Payoff Due Date (Optional)"
+  override val shopNoDueDate = "No due date"
+  override val shopNotesLabel = "Notes (Optional)"
+  override val archivedShopsHeading = "Archived Shops"
+  override val archiveShopAction = "Archive"
+  override val unarchiveShopAction = "Unarchive"
+  override val deleteShopConfirmTitle = "Delete this shop?"
+  override val deleteShopConfirmMsg = "All linked credit purchases and payments for this shop will be removed."
+  override val shopOwedLabel = "Owed"
+  override val shopPurchasedThisPeriodLabel = "This Period"
+  override val shopTotalPaidLabel = "Total Paid"
+  override val shopPurchaseCountLabel = "Purchases"
+  override val shopTimelineTitle = "Purchases & Payments"
+  override val shopTimelineEmpty = "No credit purchases or payments recorded yet"
+  override val payShopCreditButton = "Pay Now"
+  override val sendShopStatementButton = "Send Statement"
+  override val shareShopTextOption = "Share Text Summary"
+  override val shareShopPdfOption = "Generate & Share PDF"
+  override val shopPaymentSheetTitle = "Pay Shop Credit"
+  override val shopPaymentOverpayErrorFormat = "Cannot pay more than owed (%1\$s)"
+  override val onCreditSwitchLabel = "On Credit"
+  override val onCreditBadgeLabel = "Credit"
+  override val shopPickerLabel = "Select Shop *"
+  override val newShopInlineButton = "+ New Shop"
+  override val creditShopRequiredError = "Please select a shop for this credit expense"
+  override val creditItemsSectionLabel = "Item List (Optional)"
+  override val addCreditItemRowLabel = "+ Add Item"
+  override val creditItemNamePlaceholder = "e.g. Rice, Oil, Lentils"
+  override val creditItemQtyLabel = "Qty"
+  override val creditItemUnitPriceLabel = "Rate (৳)"
+  override val payShopsAfterSalaryTitle = "Pay After Salary"
+  override val payShopsAfterSalarySubtitle = "Settle all owed shops together from your wallets"
+  override val payShopsConfirmButton = "Confirm Selected Payments"
+  override val payShopsNoneSelectedError = "Enter a payment amount for at least one shop"
+  override val periodCreditCashSplitFormat = "On credit %1\$s, Cash %2\$s"
+  override val periodShopOwedSectionTitle = "Shop Credit"
 }
 
 val LocalAppStrings = staticCompositionLocalOf<AppStrings> { BengaliStrings }

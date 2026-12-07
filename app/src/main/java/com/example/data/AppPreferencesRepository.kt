@@ -72,6 +72,15 @@ class AppPreferencesRepository(private val context: Context) {
   private val keyLastCsvImportBatchId = stringPreferencesKey("last_csv_import_batch_id")
   private val keyLastCsvImportSummary = stringPreferencesKey("last_csv_import_summary")
   private val keyPromptedDriveRestoreEmail = stringPreferencesKey("prompted_drive_restore_email")
+  private val keyLastUsedWalletId = longPreferencesKey("last_used_wallet_id")
+  private val keyTriggeredWalletLowBalanceAlerts =
+    stringSetPreferencesKey("triggered_wallet_low_balance_alerts")
+  private val keyTriggeredShopLimitAlerts =
+    stringSetPreferencesKey("triggered_shop_limit_alerts")
+  private val keySalaryShopReminderAckKey =
+    stringPreferencesKey("salary_shop_reminder_ack_key")
+  private val keySalaryShopReminderSnoozeIso =
+    stringPreferencesKey("salary_shop_reminder_snooze_iso")
 
   private fun editDraftKey(expenseId: Long) = stringPreferencesKey("expense_edit_draft_$expenseId")
 
@@ -181,6 +190,32 @@ class AppPreferencesRepository(private val context: Context) {
 
   val promptedDriveRestoreEmail: Flow<String?> =
     context.appPreferencesDataStore.data.map { prefs -> prefs[keyPromptedDriveRestoreEmail] }
+
+  val lastUsedWalletId: Flow<Long> =
+    context.appPreferencesDataStore.data.map { prefs ->
+      (prefs[keyLastUsedWalletId] ?: WalletEntity.DEFAULT_WALLET_ID).takeIf { it > 0L }
+        ?: WalletEntity.DEFAULT_WALLET_ID
+    }
+
+  val triggeredWalletLowBalanceAlerts: Flow<Set<String>> =
+    context.appPreferencesDataStore.data.map { prefs ->
+      prefs[keyTriggeredWalletLowBalanceAlerts] ?: emptySet()
+    }
+
+  val triggeredShopLimitAlerts: Flow<Set<String>> =
+    context.appPreferencesDataStore.data.map { prefs ->
+      prefs[keyTriggeredShopLimitAlerts] ?: emptySet()
+    }
+
+  val salaryShopReminderAckKey: Flow<String?> =
+    context.appPreferencesDataStore.data.map { prefs ->
+      prefs[keySalaryShopReminderAckKey]
+    }
+
+  val salaryShopReminderSnoozeIso: Flow<String?> =
+    context.appPreferencesDataStore.data.map { prefs ->
+      prefs[keySalaryShopReminderSnoozeIso]
+    }
 
   val incomeEditDrafts: Flow<Map<Long, IncomeDraft>> =
     context.appPreferencesDataStore.data.map { prefs ->
@@ -539,6 +574,73 @@ class AppPreferencesRepository(private val context: Context) {
     }
   }
 
+  suspend fun setLastUsedWalletId(walletId: Long) {
+    if (walletId <= 0L) return
+    context.appPreferencesDataStore.edit { prefs ->
+      prefs[keyLastUsedWalletId] = walletId
+    }
+  }
+
+  suspend fun markWalletLowBalanceAlertTriggered(walletId: Long): Boolean {
+    val key = "wallet_low_$walletId"
+    var newlyAdded = false
+    context.appPreferencesDataStore.edit { prefs ->
+      val current = prefs[keyTriggeredWalletLowBalanceAlerts]?.toMutableSet() ?: mutableSetOf()
+      if (current.add(key)) {
+        newlyAdded = true
+        prefs[keyTriggeredWalletLowBalanceAlerts] = current
+      }
+    }
+    return newlyAdded
+  }
+
+  suspend fun clearWalletLowBalanceAlertTriggered(walletId: Long) {
+    clearWalletLowBalanceAlertKey("wallet_low_$walletId")
+  }
+
+  suspend fun clearWalletLowBalanceAlertKey(alertKey: String) {
+    context.appPreferencesDataStore.edit { prefs ->
+      val current = prefs[keyTriggeredWalletLowBalanceAlerts] ?: return@edit
+      if (alertKey in current) {
+        prefs[keyTriggeredWalletLowBalanceAlerts] = current - alertKey
+      }
+    }
+  }
+
+  suspend fun markShopLimitAlertTriggered(alertKey: String): Boolean {
+    var newlyAdded = false
+    context.appPreferencesDataStore.edit { prefs ->
+      val current = prefs[keyTriggeredShopLimitAlerts]?.toMutableSet() ?: mutableSetOf()
+      if (current.add(alertKey)) {
+        newlyAdded = true
+        prefs[keyTriggeredShopLimitAlerts] = current
+      }
+    }
+    return newlyAdded
+  }
+
+  suspend fun clearShopLimitAlertKey(alertKey: String) {
+    context.appPreferencesDataStore.edit { prefs ->
+      val current = prefs[keyTriggeredShopLimitAlerts] ?: return@edit
+      if (alertKey in current) {
+        prefs[keyTriggeredShopLimitAlerts] = current - alertKey
+      }
+    }
+  }
+
+  suspend fun markSalaryShopReminderAcknowledged(cycleKey: String) {
+    context.appPreferencesDataStore.edit { prefs ->
+      prefs[keySalaryShopReminderAckKey] = cycleKey
+      prefs.remove(keySalaryShopReminderSnoozeIso)
+    }
+  }
+
+  suspend fun snoozeSalaryShopReminder(untilDateIso: String) {
+    context.appPreferencesDataStore.edit { prefs ->
+      prefs[keySalaryShopReminderSnoozeIso] = untilDateIso
+    }
+  }
+
   suspend fun cleanupLegacyScreenTimePreferences() {
     context.appPreferencesDataStore.edit { prefs ->
       prefs.asMap().keys
@@ -572,6 +674,11 @@ class AppPreferencesRepository(private val context: Context) {
       prefs.remove(keyLastCsvImportBatchId)
       prefs.remove(keyLastCsvImportSummary)
       prefs.remove(keyPromptedDriveRestoreEmail)
+      prefs.remove(keyLastUsedWalletId)
+      prefs.remove(keyTriggeredWalletLowBalanceAlerts)
+      prefs.remove(keyTriggeredShopLimitAlerts)
+      prefs.remove(keySalaryShopReminderAckKey)
+      prefs.remove(keySalaryShopReminderSnoozeIso)
       prefs[keyStartWithBalanceHidden] = false
       prefs.asMap().keys
         .filter {

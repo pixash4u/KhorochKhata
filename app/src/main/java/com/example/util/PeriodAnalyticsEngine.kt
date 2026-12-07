@@ -8,6 +8,8 @@ import com.example.data.IncomeCategory
 import com.example.data.IncomeEntity
 import com.example.data.MonthlyBudgetEntity
 import com.example.data.PeriodEntity
+import com.example.data.SavingsGoalTransactionEntity
+import com.example.data.SavingsTxType
 import com.example.ui.theme.AppLanguage
 import java.util.Calendar
 import kotlin.math.abs
@@ -37,6 +39,11 @@ data class PeriodMetricsSummary(
   val effectiveBudget: Double,
   val budgetRemaining: Double,
   val entryCount: Int,
+  val savingsDeposited: Double = 0.0,
+  val savingsWithdrawn: Double = 0.0,
+  val netSavingsContribution: Double = 0.0,
+  val creditSpent: Double = 0.0,
+  val cashSpent: Double = 0.0,
 )
 
 @Immutable
@@ -155,6 +162,7 @@ data class SearchResultRow(
   val amount: Double,
   val dateIso: String,
   val isNeeded: Boolean = false,
+  val isCreditPurchase: Boolean = false,
 )
 
 @Immutable
@@ -439,10 +447,14 @@ object PeriodAnalyticsEngine {
     allExpenses: List<ExpenseEntity>,
     allIncomes: List<IncomeEntity>,
     language: AppLanguage,
+    allSavingsTransactions: List<SavingsGoalTransactionEntity> = emptyList(),
   ): PeriodMetricsSummary {
     val expenses = allExpenses.filter { isDateInPeriod(it.dateIso, period) }
     val incomes = allIncomes.filter { isDateInPeriod(it.dateIso, period) }
+    val savingsTxs = allSavingsTransactions.filter { isDateInPeriod(it.dateIso, period) }
     val spent = expenses.sumOf { it.amount }
+    val creditSpent = expenses.filter { it.isCreditPurchase }.sumOf { it.amount }
+    val cashSpent = (spent - creditSpent).coerceAtLeast(0.0)
     val income = incomes.sumOf { it.amount }
     val savings = income - spent
     val savingsPct =
@@ -450,6 +462,10 @@ object PeriodAnalyticsEngine {
     val neededSpent = expenses.filter { it.isNeeded }.sumOf { it.amount }
     val unneededSpent = expenses.filter { !it.isNeeded }.sumOf { it.amount }
     val effBudget = period.effectiveBudget
+    val savDeposits =
+      savingsTxs.filter { it.txType == SavingsTxType.DEPOSIT }.sumOf { it.amount }
+    val savWithdrawals =
+      savingsTxs.filter { it.txType == SavingsTxType.WITHDRAW }.sumOf { it.amount }
     return PeriodMetricsSummary(
       period = period,
       label = formatPeriodRangeLabel(period.startDate, period.endDate, language),
@@ -462,6 +478,11 @@ object PeriodAnalyticsEngine {
       effectiveBudget = effBudget,
       budgetRemaining = effBudget - spent,
       entryCount = expenses.size + incomes.size,
+      savingsDeposited = savDeposits,
+      savingsWithdrawn = savWithdrawals,
+      netSavingsContribution = (savDeposits - savWithdrawals).coerceAtLeast(0.0),
+      creditSpent = creditSpent,
+      cashSpent = cashSpent,
     )
   }
 
@@ -839,6 +860,7 @@ object PeriodAnalyticsEngine {
             amount = exp.amount,
             dateIso = exp.dateIso,
             isNeeded = exp.isNeeded,
+            isCreditPurchase = exp.isCreditPurchase,
           )
         )
       }

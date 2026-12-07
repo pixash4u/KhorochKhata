@@ -367,6 +367,7 @@ fun HomeScreen(
                   asGroupedRow = true,
                   showDivider = index < visibleExpenses.lastIndex,
                   hideBalance = hideBalance,
+                  shopName = uiState.shopOverview.shopNameByExpenseId[expense.id],
                 )
               }
             }

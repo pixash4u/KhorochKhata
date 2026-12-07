@@ -26,6 +26,7 @@ enum class RecurringFrequency(val key: String) {
     [
       Index(value = ["isPaused"]),
       Index(value = ["categoryId"]),
+      Index(value = ["walletId"]),
     ],
 )
 data class RecurringRuleEntity(
@@ -47,6 +48,7 @@ data class RecurringRuleEntity(
   val lastProcessedDateIso: String? = null,
   val lastRemindedDueDateIso: String? = null,
   val createdAt: Long = System.currentTimeMillis(),
+  val walletId: Long = WalletEntity.DEFAULT_WALLET_ID,
 ) {
   val frequencyEnum: RecurringFrequency
     get() = RecurringFrequency.fromKey(frequency)

@@ -545,26 +545,30 @@ class GoogleDriveBackupManager(private val context: Context) {
   suspend fun syncReceiptPhotosToDrive(
     accessToken: String,
     expenses: List<ExpenseEntity>,
+    debts: List<DebtEntity> = emptyList(),
+    shops: List<com.example.data.ShopEntity> = emptyList(),
   ): Result<Int> =
     withContext(Dispatchers.IO) {
       runCatching {
         val filesToUpload = linkedMapOf<String, File>()
-        expenses.forEach { expense ->
-          expense.receiptPhotos.forEach { attachment ->
-            val photoFile = ReceiptPhotoStorage.resolveExistingPhotoFile(context, attachment)
-            if (photoFile != null && photoFile.exists()) {
-              val safeName = File(attachment.fileName.ifBlank { photoFile.name }).name
-              if (safeName.isNotBlank()) {
-                filesToUpload.putIfAbsent("$RECEIPT_PHOTO_PREFIX$safeName", photoFile)
-              }
+        val allAttachments =
+          expenses.flatMap { it.receiptPhotos } +
+            debts.flatMap { it.photos } +
+            shops.flatMap { it.photos }
+        allAttachments.forEach { attachment ->
+          val photoFile = ReceiptPhotoStorage.resolveExistingPhotoFile(context, attachment)
+          if (photoFile != null && photoFile.exists()) {
+            val safeName = File(attachment.fileName.ifBlank { photoFile.name }).name
+            if (safeName.isNotBlank()) {
+              filesToUpload.putIfAbsent("$RECEIPT_PHOTO_PREFIX$safeName", photoFile)
             }
-            val thumbFile = ReceiptPhotoStorage.resolveExistingThumbFile(context, attachment)
-            if (thumbFile != null && thumbFile.exists() && thumbFile != photoFile) {
-              val baseName = File(attachment.fileName.ifBlank { thumbFile.name }).name
-              val thumbName = ReceiptPhotoStorage.thumbFileNameFor(baseName)
-              if (thumbName.isNotBlank()) {
-                filesToUpload.putIfAbsent("$RECEIPT_PHOTO_PREFIX$thumbName", thumbFile)
-              }
+          }
+          val thumbFile = ReceiptPhotoStorage.resolveExistingThumbFile(context, attachment)
+          if (thumbFile != null && thumbFile.exists() && thumbFile != photoFile) {
+            val baseName = File(attachment.fileName.ifBlank { thumbFile.name }).name
+            val thumbName = ReceiptPhotoStorage.thumbFileNameFor(baseName)
+            if (thumbName.isNotBlank()) {
+              filesToUpload.putIfAbsent("$RECEIPT_PHOTO_PREFIX$thumbName", thumbFile)
             }
           }
         }
@@ -585,24 +589,28 @@ class GoogleDriveBackupManager(private val context: Context) {
   suspend fun downloadMissingReceiptPhotosFromDrive(
     accessToken: String,
     expenses: List<ExpenseEntity>,
+    debts: List<DebtEntity> = emptyList(),
+    shops: List<com.example.data.ShopEntity> = emptyList(),
   ): Result<Int> =
     withContext(Dispatchers.IO) {
       runCatching {
         val neededNames = linkedSetOf<String>()
         val targetDir = ReceiptPhotoStorage.receiptPhotosDir(context)
-        expenses.forEach { expense ->
-          expense.receiptPhotos.forEach { attachment ->
-            val safeName = File(attachment.fileName.ifBlank { attachment.photoPath }).name
-            if (safeName.isNotBlank()) {
-              val localPhoto = File(targetDir, safeName)
-              if (!localPhoto.exists() || localPhoto.length() == 0L) {
-                neededNames.add(safeName)
-              }
-              val thumbName = ReceiptPhotoStorage.thumbFileNameFor(safeName)
-              val localThumb = File(targetDir, thumbName)
-              if (!localThumb.exists() || localThumb.length() == 0L) {
-                neededNames.add(thumbName)
-              }
+        val allAttachments =
+          expenses.flatMap { it.receiptPhotos } +
+            debts.flatMap { it.photos } +
+            shops.flatMap { it.photos }
+        allAttachments.forEach { attachment ->
+          val safeName = File(attachment.fileName.ifBlank { attachment.photoPath }).name
+          if (safeName.isNotBlank()) {
+            val localPhoto = File(targetDir, safeName)
+            if (!localPhoto.exists() || localPhoto.length() == 0L) {
+              neededNames.add(safeName)
+            }
+            val thumbName = ReceiptPhotoStorage.thumbFileNameFor(safeName)
+            val localThumb = File(targetDir, thumbName)
+            if (!localThumb.exists() || localThumb.length() == 0L) {
+              neededNames.add(thumbName)
             }
           }
         }

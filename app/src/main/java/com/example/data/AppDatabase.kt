@@ -18,8 +18,18 @@ import androidx.sqlite.db.SupportSQLiteDatabase
       IncomeEntity::class,
       RecurringRuleEntity::class,
       PeriodEntity::class,
+      WalletEntity::class,
+      WalletTransferEntity::class,
+      SavingsGoalEntity::class,
+      SavingsGoalTransactionEntity::class,
+      DebtEntity::class,
+      DebtPaymentEntity::class,
+      ShopEntity::class,
+      CreditPurchaseEntity::class,
+      CreditPurchaseItemEntity::class,
+      ShopPaymentEntity::class,
     ],
-  version = 15,
+  version = 17,
   exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -38,6 +48,16 @@ abstract class AppDatabase : RoomDatabase() {
   abstract fun recurringRuleDao(): RecurringRuleDao
 
   abstract fun periodDao(): PeriodDao
+
+  abstract fun walletDao(): WalletDao
+
+  abstract fun walletTransferDao(): WalletTransferDao
+
+  abstract fun savingsGoalDao(): SavingsGoalDao
+
+  abstract fun debtDao(): DebtDao
+
+  abstract fun shopCreditDao(): ShopCreditDao
 
   companion object {
     @Volatile private var INSTANCE: AppDatabase? = null
@@ -590,6 +610,308 @@ abstract class AppDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_15_16 =
+      object : Migration(15, 16) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `wallets` (
+              `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+              `name` TEXT NOT NULL,
+              `iconKey` TEXT NOT NULL,
+              `colorHex` INTEGER NOT NULL,
+              `type` TEXT NOT NULL,
+              `openingBalance` REAL NOT NULL,
+              `sortOrder` INTEGER NOT NULL,
+              `isArchived` INTEGER NOT NULL,
+              `isDefault` INTEGER NOT NULL,
+              `lowBalanceAlertEnabled` INTEGER NOT NULL,
+              `lowBalanceThreshold` REAL,
+              `createdAt` INTEGER NOT NULL
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_wallets_sortOrder` ON `wallets` (`sortOrder`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_wallets_isArchived` ON `wallets` (`isArchived`)")
+
+          seedDefaultWallet(db)
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `wallet_transfers` (
+              `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+              `fromWalletId` INTEGER NOT NULL,
+              `toWalletId` INTEGER NOT NULL,
+              `amount` REAL NOT NULL,
+              `fee` REAL NOT NULL,
+              `feeExpenseId` INTEGER,
+              `dateIso` TEXT NOT NULL,
+              `note` TEXT NOT NULL,
+              `createdAt` INTEGER NOT NULL
+            )
+            """.trimIndent()
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_wallet_transfers_fromWalletId` ON `wallet_transfers` (`fromWalletId`)"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_wallet_transfers_toWalletId` ON `wallet_transfers` (`toWalletId`)"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_wallet_transfers_dateIso` ON `wallet_transfers` (`dateIso`)"
+          )
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `savings_goals` (
+              `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+              `name` TEXT NOT NULL,
+              `iconKey` TEXT NOT NULL,
+              `colorHex` INTEGER NOT NULL,
+              `targetAmount` REAL NOT NULL,
+              `startingAmount` REAL NOT NULL,
+              `targetDateIso` TEXT,
+              `monthlyReminderEnabled` INTEGER NOT NULL,
+              `monthlyReminderDay` INTEGER NOT NULL,
+              `lastRemindedMonth` TEXT,
+              `isCompleted` INTEGER NOT NULL,
+              `isArchived` INTEGER NOT NULL,
+              `createdAt` INTEGER NOT NULL
+            )
+            """.trimIndent()
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_savings_goals_isArchived` ON `savings_goals` (`isArchived`)"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_savings_goals_isCompleted` ON `savings_goals` (`isCompleted`)"
+          )
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `savings_goal_transactions` (
+              `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+              `goalId` INTEGER NOT NULL,
+              `walletId` INTEGER NOT NULL,
+              `type` TEXT NOT NULL,
+              `amount` REAL NOT NULL,
+              `dateIso` TEXT NOT NULL,
+              `note` TEXT NOT NULL,
+              `createdAt` INTEGER NOT NULL
+            )
+            """.trimIndent()
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_savings_goal_transactions_goalId` ON `savings_goal_transactions` (`goalId`)"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_savings_goal_transactions_walletId` ON `savings_goal_transactions` (`walletId`)"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_savings_goal_transactions_dateIso` ON `savings_goal_transactions` (`dateIso`)"
+          )
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `debts` (
+              `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+              `type` TEXT NOT NULL,
+              `personName` TEXT NOT NULL,
+              `amount` REAL NOT NULL,
+              `walletId` INTEGER NOT NULL,
+              `dateIso` TEXT NOT NULL,
+              `dueDateIso` TEXT,
+              `note` TEXT NOT NULL,
+              `photosJson` TEXT NOT NULL,
+              `isSettled` INTEGER NOT NULL,
+              `snoozedUntilDateIso` TEXT,
+              `lastRemindedKey` TEXT,
+              `createdAt` INTEGER NOT NULL
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_debts_type` ON `debts` (`type`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_debts_personName` ON `debts` (`personName`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_debts_walletId` ON `debts` (`walletId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_debts_dueDateIso` ON `debts` (`dueDateIso`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_debts_isSettled` ON `debts` (`isSettled`)")
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `debt_payments` (
+              `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+              `debtId` INTEGER NOT NULL,
+              `walletId` INTEGER NOT NULL,
+              `amount` REAL NOT NULL,
+              `dateIso` TEXT NOT NULL,
+              `note` TEXT NOT NULL,
+              `createdAt` INTEGER NOT NULL
+            )
+            """.trimIndent()
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_debt_payments_debtId` ON `debt_payments` (`debtId`)"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_debt_payments_walletId` ON `debt_payments` (`walletId`)"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_debt_payments_dateIso` ON `debt_payments` (`dateIso`)"
+          )
+
+          db.execSQL(
+            "ALTER TABLE `expenses` ADD COLUMN `walletId` INTEGER NOT NULL DEFAULT 1"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_expenses_walletId` ON `expenses` (`walletId`)"
+          )
+          db.execSQL(
+            "UPDATE `expenses` SET `walletId` = 1 WHERE `walletId` <= 0"
+          )
+
+          db.execSQL(
+            "ALTER TABLE `income` ADD COLUMN `walletId` INTEGER NOT NULL DEFAULT 1"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_income_walletId` ON `income` (`walletId`)"
+          )
+          db.execSQL(
+            "UPDATE `income` SET `walletId` = 1 WHERE `walletId` <= 0"
+          )
+
+          db.execSQL(
+            "ALTER TABLE `recurring_rules` ADD COLUMN `walletId` INTEGER NOT NULL DEFAULT 1"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_recurring_rules_walletId` ON `recurring_rules` (`walletId`)"
+          )
+          db.execSQL(
+            "UPDATE `recurring_rules` SET `walletId` = 1 WHERE `walletId` <= 0"
+          )
+        }
+      }
+
+    val MIGRATION_16_17 =
+      object : Migration(16, 17) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            "ALTER TABLE `expenses` ADD COLUMN `isCreditPurchase` INTEGER NOT NULL DEFAULT 0"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_expenses_isCreditPurchase` ON `expenses` (`isCreditPurchase`)"
+          )
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `shops` (
+              `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+              `name` TEXT NOT NULL,
+              `type` TEXT NOT NULL,
+              `phone` TEXT NOT NULL,
+              `creditLimit` REAL,
+              `notes` TEXT NOT NULL,
+              `dueDateIso` TEXT,
+              `photosJson` TEXT NOT NULL,
+              `isArchived` INTEGER NOT NULL,
+              `snoozedUntilDateIso` TEXT,
+              `lastRemindedKey` TEXT,
+              `createdAt` INTEGER NOT NULL
+            )
+            """.trimIndent()
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_shops_isArchived` ON `shops` (`isArchived`)"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_shops_dueDateIso` ON `shops` (`dueDateIso`)"
+          )
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `credit_purchases` (
+              `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+              `shopId` INTEGER NOT NULL,
+              `expenseId` INTEGER NOT NULL,
+              `dateIso` TEXT NOT NULL,
+              `createdAt` INTEGER NOT NULL
+            )
+            """.trimIndent()
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_credit_purchases_shopId` ON `credit_purchases` (`shopId`)"
+          )
+          db.execSQL(
+            "CREATE UNIQUE INDEX IF NOT EXISTS `index_credit_purchases_expenseId` ON `credit_purchases` (`expenseId`)"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_credit_purchases_dateIso` ON `credit_purchases` (`dateIso`)"
+          )
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `credit_purchase_items` (
+              `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+              `purchaseId` INTEGER NOT NULL,
+              `itemName` TEXT NOT NULL,
+              `quantity` REAL NOT NULL,
+              `unitPrice` REAL NOT NULL,
+              `lineTotal` REAL NOT NULL
+            )
+            """.trimIndent()
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_credit_purchase_items_purchaseId` ON `credit_purchase_items` (`purchaseId`)"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_credit_purchase_items_itemName` ON `credit_purchase_items` (`itemName`)"
+          )
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `shop_payments` (
+              `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+              `shopId` INTEGER NOT NULL,
+              `walletId` INTEGER NOT NULL,
+              `amount` REAL NOT NULL,
+              `dateIso` TEXT NOT NULL,
+              `note` TEXT NOT NULL,
+              `createdAt` INTEGER NOT NULL
+            )
+            """.trimIndent()
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_shop_payments_shopId` ON `shop_payments` (`shopId`)"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_shop_payments_walletId` ON `shop_payments` (`walletId`)"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_shop_payments_dateIso` ON `shop_payments` (`dateIso`)"
+          )
+        }
+      }
+
+    private fun seedDefaultWallet(db: SupportSQLiteDatabase) {
+      val cash = WalletEntity.defaultCashWallet()
+      db.execSQL(
+        """
+        INSERT OR IGNORE INTO `wallets`
+          (`id`, `name`, `iconKey`, `colorHex`, `type`, `openingBalance`, `sortOrder`, `isArchived`, `isDefault`, `lowBalanceAlertEnabled`, `lowBalanceThreshold`, `createdAt`)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, 0, NULL, ?)
+        """.trimIndent(),
+        arrayOf<Any>(
+          cash.id,
+          cash.name,
+          cash.iconKey,
+          cash.colorHex,
+          cash.type,
+          cash.openingBalance,
+          cash.sortOrder,
+          cash.createdAt,
+        ),
+      )
+    }
+
     private fun seedDefaultExpenseCategoriesV12(db: SupportSQLiteDatabase) {
       CategoryCatalog.defaultEntities().forEach { cat ->
         db.execSQL(
@@ -661,12 +983,15 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_12_13,
                 MIGRATION_13_14,
                 MIGRATION_14_15,
+                MIGRATION_15_16,
+                MIGRATION_16_17,
               )
               .addCallback(
                 object : RoomDatabase.Callback() {
                   override fun onCreate(db: SupportSQLiteDatabase) {
                     super.onCreate(db)
                     seedDefaultCategories(db)
+                    seedDefaultWallet(db)
                   }
                 }
               )

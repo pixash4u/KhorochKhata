@@ -114,6 +114,9 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.CategoryCatalog
 import com.example.data.CategoryItem
+import com.example.data.CreditPurchaseEntity
+import com.example.data.CreditPurchaseItemDraft
+import com.example.data.CreditPurchaseItemEntity
 import com.example.data.DraftDateMode
 import com.example.data.ExpenseCategory
 import com.example.data.ExpenseDraft
@@ -121,7 +124,10 @@ import com.example.data.ExpenseEntity
 import com.example.data.IncomeDraft
 import com.example.data.IncomeEntity
 import com.example.data.ReceiptPhotoAttachment
+import com.example.data.ShopEntity
+import com.example.data.ShopType
 import com.example.data.ShoppingItemEntity
+import com.example.data.WalletEntity
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalSemanticColors
@@ -196,6 +202,7 @@ private class ExpenseFormHolder(
   val todayIso: String,
   initialRestoredDraft: ExpenseDraft?,
   yesterdayIso: String,
+  val defaultWalletId: Long,
   private val onDraftChange: (ExpenseDraft) -> Unit,
   private val onClearDraft: () -> Unit,
 ) {
@@ -246,6 +253,19 @@ private class ExpenseFormHolder(
     mutableStateOf(
       initialRestoredDraft?.receiptPhotos ?: editingExpense?.receiptPhotos ?: emptyList()
     )
+  var walletId by
+    mutableLongStateOf(
+      initialRestoredDraft?.walletId ?: editingExpense?.walletId ?: defaultWalletId
+    )
+  var isCreditPurchase by
+    mutableStateOf(
+      initialRestoredDraft?.isCreditPurchase ?: editingExpense?.isCreditPurchase ?: false
+    )
+  var creditShopId by mutableStateOf<Long?>(initialRestoredDraft?.creditShopId)
+  var creditItems by
+    mutableStateOf<List<CreditPurchaseItemDraft>>(
+      initialRestoredDraft?.creditItems ?: emptyList()
+    )
   val newlyAddedPhotoPaths = mutableStateListOf<String>()
   var activeViewerPhoto by mutableStateOf<ReceiptPhotoAttachment?>(null)
   var isProcessingPhotos by mutableStateOf(false)
@@ -255,6 +275,7 @@ private class ExpenseFormHolder(
   var showAmountError by mutableStateOf(false)
   var showCategoryError by mutableStateOf(false)
   var showItemNameError by mutableStateOf(false)
+  var showCreditShopError by mutableStateOf(false)
   var showDraftRestoredBanner by mutableStateOf(initialRestoredDraft != null)
 
   fun buildDraftSnapshot(): ExpenseDraft =
@@ -268,6 +289,10 @@ private class ExpenseFormHolder(
       dateMode = dateSelectionMode,
       dateIso = dateIso,
       receiptPhotos = receiptPhotos,
+      walletId = walletId,
+      isCreditPurchase = isCreditPurchase,
+      creditShopId = creditShopId,
+      creditItems = creditItems,
       updatedAt = System.currentTimeMillis(),
     )
 
@@ -302,11 +327,16 @@ private class ExpenseFormHolder(
     }
     newlyAddedPhotoPaths.clear()
     receiptPhotos = emptyList()
+    walletId = defaultWalletId
+    isCreditPurchase = false
+    creditShopId = null
+    creditItems = emptyList()
     dateSelectionMode = DraftDateMode.TODAY
     dateIso = todayIso
     showAmountError = false
     showCategoryError = false
     showItemNameError = false
+    showCreditShopError = false
     showDraftRestoredBanner = false
     onClearDraft()
   }
@@ -318,6 +348,7 @@ private class IncomeFormHolder(
   val todayIso: String,
   initialRestoredDraft: IncomeDraft?,
   yesterdayIso: String,
+  val defaultWalletId: Long,
   private val onDraftChange: (IncomeDraft) -> Unit,
   private val onClearDraft: () -> Unit,
 ) {
@@ -362,6 +393,10 @@ private class IncomeFormHolder(
         else -> todayIso
       }
     )
+  var walletId by
+    mutableLongStateOf(
+      initialRestoredDraft?.walletId ?: editingIncome?.walletId ?: defaultWalletId
+    )
   var didSaveSuccess by mutableStateOf(false)
   var hasClearedWithoutEdits by mutableStateOf(false)
   var showAmountError by mutableStateOf(false)
@@ -377,6 +412,7 @@ private class IncomeFormHolder(
       note = noteText,
       dateMode = dateSelectionMode,
       dateIso = dateIso,
+      walletId = walletId,
       updatedAt = System.currentTimeMillis(),
     )
 
@@ -402,6 +438,7 @@ private class IncomeFormHolder(
     selectedCategoryKey = null
     sourceText = ""
     noteText = ""
+    walletId = defaultWalletId
     dateSelectionMode = DraftDateMode.TODAY
     dateIso = todayIso
     showAmountError = false
@@ -418,6 +455,7 @@ private class SheetDialogHolder(initialIsIncome: Boolean) {
   var showDatePicker by mutableStateOf(false)
   var showClearConfirmDialog by mutableStateOf(false)
   var showInlineCategoryDialog by mutableStateOf(false)
+  var showInlineQuickShopDialog by mutableStateOf(false)
 }
 
 @OptIn(
@@ -504,6 +542,37 @@ fun ExpenseEntrySheet(
     receiptPhotos: List<ReceiptPhotoAttachment>,
   ) -> Unit)? = null,
   onSuppressNextAutoLock: () -> Unit = {},
+  wallets: List<WalletEntity> = listOf(WalletEntity.defaultCashWallet()),
+  lastUsedWalletId: Long = WalletEntity.DEFAULT_WALLET_ID,
+  shops: List<ShopEntity> = emptyList(),
+  creditItemSuggestions: List<String> = emptyList(),
+  onLoadCreditDetails: (suspend (Long) -> Pair<CreditPurchaseEntity, List<CreditPurchaseItemEntity>>?)? = null,
+  onCreateQuickShop: ((name: String, type: ShopType, phone: String, creditLimit: Double?, onCreated: (Long) -> Unit) -> Unit)? = null,
+  onSaveExpenseFull: ((
+    editingId: Long?,
+    amount: Double,
+    itemName: String,
+    categoryKey: String,
+    place: String,
+    note: String,
+    dateIso: String,
+    isNeeded: Boolean,
+    repeatMonthly: Boolean,
+    receiptPhotos: List<ReceiptPhotoAttachment>,
+    walletId: Long,
+    isCreditPurchase: Boolean,
+    creditShopId: Long?,
+    creditItems: List<CreditPurchaseItemDraft>,
+  ) -> Unit)? = null,
+  onSaveIncomeWithWallet: ((
+    editingId: Long?,
+    amount: Double,
+    sourceName: String,
+    categoryKey: String,
+    note: String,
+    dateIso: String,
+    walletId: Long,
+  ) -> Unit)? = null,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val context = LocalContext.current
@@ -516,6 +585,13 @@ fun ExpenseEntrySheet(
   val todayIso = remember { BengaliFormatters.currentDateIso() }
   val yesterdayIso = remember { BengaliFormatters.yesterdayDateIso() }
   val canSwitchType = editingExpense == null && editingIncome == null
+  val activeWallets =
+    remember(wallets) { wallets.filter { !it.isArchived }.ifEmpty { listOf(WalletEntity.defaultCashWallet()) } }
+  val resolvedDefaultWalletId =
+    remember(activeWallets, lastUsedWalletId) {
+      activeWallets.firstOrNull { it.id == lastUsedWalletId }?.id
+        ?: activeWallets.first().id
+    }
 
   val uiStateHolder =
     remember(editingExpense?.id, editingIncome?.id) {
@@ -536,6 +612,7 @@ fun ExpenseEntrySheet(
         todayIso = todayIso,
         initialRestoredDraft = initialRestoredDraft,
         yesterdayIso = yesterdayIso,
+        defaultWalletId = resolvedDefaultWalletId,
         onDraftChange = onDraftChange,
         onClearDraft = onClearDraft,
       )
@@ -548,12 +625,31 @@ fun ExpenseEntrySheet(
         todayIso = todayIso,
         initialRestoredDraft = initialRestoredIncomeDraft,
         yesterdayIso = yesterdayIso,
+        defaultWalletId = resolvedDefaultWalletId,
         onDraftChange = onIncomeDraftChange,
         onClearDraft = onClearIncomeDraft,
       )
     }
 
   LaunchedEffect(editingExpense?.id) {
+    if (editingExpense != null && editingExpense.isCreditPurchase && initialRestoredDraft == null && onLoadCreditDetails != null) {
+      val loaded = onLoadCreditDetails(editingExpense.id)
+      if (loaded != null) {
+        expenseForm.isCreditPurchase = true
+        expenseForm.creditShopId = loaded.first.shopId
+        expenseForm.creditItems =
+          loaded.second.map { item ->
+            val qStr =
+              if (item.quantity % 1.0 == 0.0) item.quantity.toLong().toString()
+              else item.quantity.toString()
+            val pStr =
+              if (item.unitPrice <= 0.0) ""
+              else if (item.unitPrice % 1.0 == 0.0) item.unitPrice.toLong().toString()
+              else item.unitPrice.toString()
+            CreditPurchaseItemDraft(itemName = item.itemName, quantityText = qStr, unitPriceText = pStr)
+          }
+      }
+    }
     if (initialRestoredDraft != null) {
       expenseForm.showDraftRestoredBanner = true
       delay(2000L)
@@ -844,6 +940,7 @@ fun ExpenseEntrySheet(
             form = incomeForm,
             incomeCategories = incomeCategories,
             fullIncomeCategories = fullIncomeCategories,
+            wallets = activeWallets,
             todayIso = todayIso,
             yesterdayIso = yesterdayIso,
             canAddCategory = onCreateIncomeCategory != null,
@@ -856,13 +953,17 @@ fun ExpenseEntrySheet(
             form = expenseForm,
             categories = categories,
             fullCategories = fullCategories,
+            wallets = activeWallets,
+            shops = shops,
+            creditItemSuggestions = creditItemSuggestions,
             recentExpenseSuggestions = recentExpenseSuggestions,
             todayIso = todayIso,
             yesterdayIso = yesterdayIso,
-            showRepeatSwitch = editingExpense == null,
+            showRepeatSwitch = editingExpense == null && !expenseForm.isCreditPurchase,
             canAddCategory = onCreateCategory != null,
             dismissKeyboard = dismissKeyboard,
             onOpenInlineCategory = { uiStateHolder.showInlineCategoryDialog = true },
+            onOpenNewShopDialog = { uiStateHolder.showInlineQuickShopDialog = true },
             onOpenDatePicker = { uiStateHolder.showDatePicker = true },
             onTakePhoto = launchCameraPhoto,
             onPickPhotos = launchGalleryPhotos,
@@ -925,16 +1026,30 @@ fun ExpenseEntrySheet(
                     val finalSource = incomeForm.sourceText
                     val finalNote = incomeForm.noteText
                     val finalDateIso = incomeForm.dateIso
+                    val finalWalletId = incomeForm.walletId
                     incomeForm.didSaveSuccess = true
                     incomeForm.clearFormAndDraft()
-                    onSaveIncome(
-                      editingIncome?.id,
-                      parsed,
-                      finalSource,
-                      catKey,
-                      finalNote,
-                      finalDateIso,
-                    )
+                    val walletIncomeSaver = onSaveIncomeWithWallet
+                    if (walletIncomeSaver != null) {
+                      walletIncomeSaver.invoke(
+                        editingIncome?.id,
+                        parsed,
+                        finalSource,
+                        catKey,
+                        finalNote,
+                        finalDateIso,
+                        finalWalletId,
+                      )
+                    } else {
+                      onSaveIncome(
+                        editingIncome?.id,
+                        parsed,
+                        finalSource,
+                        catKey,
+                        finalNote,
+                        finalDateIso,
+                      )
+                    }
                   } else {
                     incomeForm.persistDraftNow()
                   }
@@ -944,23 +1059,47 @@ fun ExpenseEntrySheet(
                   val catKey = expenseForm.selectedCategoryKey
                   val invalidCategory = catKey == null
                   val invalidItem = expenseForm.itemNameText.isBlank()
+                  val invalidCreditShop = expenseForm.isCreditPurchase && expenseForm.creditShopId == null
                   if (invalidAmount) expenseForm.showAmountError = true
                   if (invalidCategory) expenseForm.showCategoryError = true
                   if (invalidItem) expenseForm.showItemNameError = true
-                  if (!invalidAmount && !invalidCategory && !invalidItem && parsed != null && catKey != null) {
+                  if (invalidCreditShop) expenseForm.showCreditShopError = true
+                  if (!invalidAmount && !invalidCategory && !invalidItem && !invalidCreditShop && parsed != null && catKey != null) {
                     val finalItemName = expenseForm.itemNameText
                     val finalPlace = expenseForm.placeText
                     val finalNote = expenseForm.noteText
                     val finalDateIso = expenseForm.dateIso
                     val finalIsNeeded = expenseForm.isNeeded
-                    val finalRepeatMonthly = expenseForm.repeatMonthly && editingExpense == null
+                    val finalRepeatMonthly = expenseForm.repeatMonthly && editingExpense == null && !expenseForm.isCreditPurchase
                     val finalPhotos = expenseForm.receiptPhotos.toList()
+                    val finalWalletId = expenseForm.walletId
+                    val finalIsCredit = expenseForm.isCreditPurchase
+                    val finalCreditShopId = expenseForm.creditShopId
+                    val finalCreditItems = expenseForm.creditItems.toList()
                     expenseForm.didSaveSuccess = true
                     expenseForm.newlyAddedPhotoPaths.clear()
                     expenseForm.clearFormAndDraft()
+                    val fullSaver = onSaveExpenseFull
                     val photoRepeatSaver = onSaveExpenseWithRepeatAndPhotos
                     val repeatSaver = onSaveExpenseWithRepeat
-                    if (photoRepeatSaver != null) {
+                    if (fullSaver != null) {
+                      fullSaver.invoke(
+                        editingExpense?.id,
+                        parsed,
+                        finalItemName,
+                        catKey,
+                        finalPlace,
+                        finalNote,
+                        finalDateIso,
+                        finalIsNeeded,
+                        finalRepeatMonthly,
+                        finalPhotos,
+                        finalWalletId,
+                        finalIsCredit,
+                        finalCreditShopId,
+                        finalCreditItems,
+                      )
+                    } else if (photoRepeatSaver != null) {
                       photoRepeatSaver.invoke(
                         editingExpense?.id,
                         parsed,
@@ -1155,6 +1294,31 @@ fun ExpenseEntrySheet(
     )
   }
 
+  if (uiStateHolder.showInlineQuickShopDialog && onCreateQuickShop != null) {
+    QuickAddShopDialog(
+      onDismiss = { uiStateHolder.showInlineQuickShopDialog = false },
+      onCreateShop = { shopName, shopType, phone, limit ->
+        onCreateQuickShop.invoke(shopName, shopType, phone, limit) { newShopId ->
+          expenseForm.isCreditPurchase = true
+          expenseForm.creditShopId = newShopId
+          expenseForm.showCreditShopError = false
+          expenseForm.hasClearedWithoutEdits = false
+          if (expenseForm.placeText.isBlank()) {
+            expenseForm.placeText = shopName
+          }
+          expenseForm.persistDraftNow(
+            expenseForm.buildDraftSnapshot().copy(
+              isCreditPurchase = true,
+              creditShopId = newShopId,
+              place = expenseForm.placeText,
+            )
+          )
+          uiStateHolder.showInlineQuickShopDialog = false
+        }
+      },
+    )
+  }
+
   expenseForm.activeViewerPhoto?.let { activePhoto ->
     ReceiptPhotoViewerDialog(
       attachment = activePhoto,
@@ -1183,6 +1347,7 @@ private fun IncomeEntryFormFields(
   form: IncomeFormHolder,
   incomeCategories: List<CategoryItem>,
   fullIncomeCategories: List<CategoryItem>,
+  wallets: List<WalletEntity>,
   todayIso: String,
   yesterdayIso: String,
   canAddCategory: Boolean,
@@ -1430,6 +1595,31 @@ private fun IncomeEntryFormFields(
         .testTag("income_note_input"),
   )
 
+  if (wallets.isNotEmpty()) {
+    Text(
+      text = strings.walletChipLabel,
+      style = MaterialTheme.typography.titleSmall,
+      color = MaterialTheme.colorScheme.onSurface,
+    )
+    FlowRow(
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      wallets.forEach { w ->
+        FilterChip(
+          selected = form.walletId == w.id,
+          onClick = {
+            form.walletId = w.id
+            form.hasClearedWithoutEdits = false
+            form.persistDraftNow(form.buildDraftSnapshot().copy(walletId = w.id))
+          },
+          label = { Text(w.name) },
+          modifier = Modifier.testTag("income_wallet_chip_${w.id}"),
+        )
+      }
+    }
+  }
+
   Text(
     text = "${strings.datePrefix} ${BengaliFormatters.formatBengaliDate(form.dateIso, lang)}",
     style = MaterialTheme.typography.titleSmall,
@@ -1489,6 +1679,9 @@ private fun ExpenseEntryFormFields(
   form: ExpenseFormHolder,
   categories: List<CategoryItem>,
   fullCategories: List<CategoryItem>,
+  wallets: List<WalletEntity>,
+  shops: List<ShopEntity>,
+  creditItemSuggestions: List<String>,
   recentExpenseSuggestions: List<ExpenseSuggestion>,
   todayIso: String,
   yesterdayIso: String,
@@ -1496,6 +1689,7 @@ private fun ExpenseEntryFormFields(
   canAddCategory: Boolean,
   dismissKeyboard: () -> Unit,
   onOpenInlineCategory: () -> Unit,
+  onOpenNewShopDialog: () -> Unit,
   onOpenDatePicker: () -> Unit,
   onTakePhoto: () -> Unit = {},
   onPickPhotos: () -> Unit = {},
@@ -1881,6 +2075,75 @@ private fun ExpenseEntryFormFields(
       },
       modifier = Modifier.weight(1f).testTag("toggle_unneeded"),
     )
+  }
+
+  CreditPurchaseFormSection(
+    isCreditPurchase = form.isCreditPurchase,
+    onToggleCredit = { enabled ->
+      form.isCreditPurchase = enabled
+      form.showCreditShopError = false
+      form.hasClearedWithoutEdits = false
+      form.persistDraftNow(form.buildDraftSnapshot().copy(isCreditPurchase = enabled))
+    },
+    shops = shops,
+    selectedShopId = form.creditShopId,
+    showShopError = form.showCreditShopError,
+    onSelectShop = { shop ->
+      form.creditShopId = shop.id
+      form.showCreditShopError = false
+      form.hasClearedWithoutEdits = false
+      if (form.placeText.isBlank()) {
+        form.placeText = shop.name
+      }
+      form.persistDraftNow(
+        form.buildDraftSnapshot().copy(creditShopId = shop.id, place = form.placeText)
+      )
+    },
+    onOpenNewShopDialog = {
+      dismissKeyboard()
+      onOpenNewShopDialog()
+    },
+    creditItems = form.creditItems,
+    itemSuggestions = creditItemSuggestions,
+    onCreditItemsChange = { updatedItems ->
+      form.creditItems = updatedItems
+      val itemsTotal = updatedItems.sumOf { it.computedLineTotal() ?: 0.0 }
+      if (itemsTotal > 0.0) {
+        form.amountText =
+          if (itemsTotal % 1.0 == 0.0) itemsTotal.toLong().toString()
+          else String.format(java.util.Locale.US, "%.2f", itemsTotal)
+        form.showAmountError = false
+      }
+      form.hasClearedWithoutEdits = false
+      form.persistDraftNow(
+        form.buildDraftSnapshot().copy(creditItems = updatedItems, amountText = form.amountText)
+      )
+    },
+  )
+
+  if (!form.isCreditPurchase && wallets.isNotEmpty()) {
+    Text(
+      text = strings.walletChipLabel,
+      style = MaterialTheme.typography.titleSmall,
+      color = MaterialTheme.colorScheme.onSurface,
+    )
+    FlowRow(
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      wallets.forEach { w ->
+        FilterChip(
+          selected = form.walletId == w.id,
+          onClick = {
+            form.walletId = w.id
+            form.hasClearedWithoutEdits = false
+            form.persistDraftNow(form.buildDraftSnapshot().copy(walletId = w.id))
+          },
+          label = { Text(w.name) },
+          modifier = Modifier.testTag("expense_wallet_chip_${w.id}"),
+        )
+      }
+    }
   }
 
   OutlinedTextField(

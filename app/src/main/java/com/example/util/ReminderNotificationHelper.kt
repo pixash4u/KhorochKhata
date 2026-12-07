@@ -19,12 +19,19 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.DebtEntity
+import com.example.data.DebtType
 import com.example.data.ExpenseEntity
 import com.example.data.PeriodEntity
 import com.example.data.RecurringRuleEntity
 import com.example.data.ReminderRepeat
+import com.example.data.SavingsGoalEntity
+import com.example.data.ShopEntity
 import com.example.data.TodoItemEntity
+import com.example.data.WalletEntity
+import com.example.receiver.DebtReminderActionReceiver
 import com.example.receiver.RecurringExpenseActionReceiver
+import com.example.receiver.ShopReminderActionReceiver
 import com.example.receiver.TaskReminderActionReceiver
 import com.example.ui.theme.AppLanguage
 import java.util.Calendar
@@ -639,6 +646,497 @@ object ReminderNotificationHelper {
         .setAutoCancel(true)
         .setContentIntent(pendingIntent)
         .addAction(0, actionLabel, pendingIntent)
+        .build()
+
+    runCatching {
+      NotificationManagerCompat.from(context).notify(notifId, notification)
+    }
+  }
+
+  fun notificationIdForWalletLowBalance(walletId: Long): Int =
+    280_000 + (abs(walletId) % 10_000L).toInt()
+
+  fun notificationIdForSavingsGoalReminder(goalId: Long): Int =
+    300_000 + (abs(goalId) % 10_000L).toInt()
+
+  fun notificationIdForDebtReminder(debtId: Long): Int =
+    320_000 + (abs(debtId) % 15_000L).toInt()
+
+  fun cancelDebtReminderNotification(context: Context, debtId: Long) {
+    if (debtId <= 0L) return
+    cancelNotificationById(context, notificationIdForDebtReminder(debtId))
+  }
+
+  fun notificationIdForShopLimit(shopId: Long, thresholdPercent: Int): Int =
+    400_000 + (abs(shopId) % 10_000L).toInt() * 2 + if (thresholdPercent >= 100) 1 else 0
+
+  fun notificationIdForShopReminder(shopId: Long): Int =
+    430_000 + (abs(shopId) % 15_000L).toInt()
+
+  fun notificationIdForSalaryShopReminder(): Int = 460_001
+
+  fun cancelShopReminderNotification(context: Context, shopId: Long) {
+    if (shopId <= 0L) return
+    cancelNotificationById(context, notificationIdForShopReminder(shopId))
+  }
+
+  fun cancelSalaryShopReminderNotification(context: Context) {
+    cancelNotificationById(context, notificationIdForSalaryShopReminder())
+  }
+
+  fun showWalletLowBalanceNotification(
+    context: Context,
+    wallet: WalletEntity,
+    currentBalance: Double,
+    language: AppLanguage,
+  ) {
+    if (!areNotificationsEnabled(context)) return
+    ensureChannel(context, language)
+
+    val notifId = notificationIdForWalletLowBalance(wallet.id)
+    val launchIntent =
+      Intent(context, MainActivity::class.java).apply {
+        flags =
+          Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP
+        putExtra(MainActivity.EXTRA_OPEN_ROUTE, "wallets")
+      }
+    val pendingIntent =
+      PendingIntent.getActivity(
+        context,
+        290_000 + (abs(wallet.id) % 10_000L).toInt(),
+        launchIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+
+    val balStr = BengaliFormatters.formatTaka(currentBalance, language = language)
+    val thrStr = BengaliFormatters.formatTaka(wallet.lowBalanceThreshold ?: 0.0, language = language)
+    val title =
+      if (language == AppLanguage.ENGLISH) "${wallet.name} balance is low"
+      else "${wallet.name} ব্যালেন্স কমে গেছে"
+    val body =
+      if (language == AppLanguage.ENGLISH) "Balance: $balStr (limit $thrStr)"
+      else "বর্তমান ব্যালেন্স $balStr (সীমা $thrStr)"
+    val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+    val notification =
+      NotificationCompat.Builder(context, CHANNEL_REMINDERS_ID)
+        .setSmallIcon(R.mipmap.ic_launcher)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setCategory(NotificationCompat.CATEGORY_REMINDER)
+        .setDefaults(NotificationCompat.DEFAULT_ALL)
+        .setSound(defaultSoundUri)
+        .setVibrate(REMINDER_VIBRATION_PATTERN)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .setAutoCancel(true)
+        .setContentIntent(pendingIntent)
+        .build()
+
+    runCatching {
+      NotificationManagerCompat.from(context).notify(notifId, notification)
+    }
+  }
+
+  fun showSavingsGoalReminderNotification(
+    context: Context,
+    goal: SavingsGoalEntity,
+    savedAmount: Double,
+    language: AppLanguage,
+  ) {
+    if (!areNotificationsEnabled(context)) return
+    ensureChannel(context, language)
+
+    val notifId = notificationIdForSavingsGoalReminder(goal.id)
+    val launchIntent =
+      Intent(context, MainActivity::class.java).apply {
+        flags =
+          Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP
+        putExtra(MainActivity.EXTRA_OPEN_ROUTE, "savings_goals")
+      }
+    val pendingIntent =
+      PendingIntent.getActivity(
+        context,
+        310_000 + (abs(goal.id) % 10_000L).toInt(),
+        launchIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+
+    val savedStr = BengaliFormatters.formatTaka(savedAmount, language = language)
+    val targetStr = BengaliFormatters.formatTaka(goal.targetAmount, language = language)
+    val title =
+      if (language == AppLanguage.ENGLISH) "Savings Reminder: ${goal.name}"
+      else "সঞ্চয়ের রিমাইন্ডার: ${goal.name}"
+    val body =
+      if (language == AppLanguage.ENGLISH) "Time for this month's deposit · $savedStr / $targetStr"
+      else "এই মাসের টাকা জমানোর সময় হয়েছে · $savedStr / $targetStr"
+    val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+    val notification =
+      NotificationCompat.Builder(context, CHANNEL_REMINDERS_ID)
+        .setSmallIcon(R.mipmap.ic_launcher)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setCategory(NotificationCompat.CATEGORY_REMINDER)
+        .setDefaults(NotificationCompat.DEFAULT_ALL)
+        .setSound(defaultSoundUri)
+        .setVibrate(REMINDER_VIBRATION_PATTERN)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .setAutoCancel(true)
+        .setContentIntent(pendingIntent)
+        .build()
+
+    runCatching {
+      NotificationManagerCompat.from(context).notify(notifId, notification)
+    }
+  }
+
+  fun showDebtDueNotification(
+    context: Context,
+    debt: DebtEntity,
+    remainingAmount: Double,
+    isDueTodayOrOverdue: Boolean,
+    language: AppLanguage,
+  ) {
+    if (!areNotificationsEnabled(context)) return
+    ensureChannel(context, language)
+
+    val notifId = notificationIdForDebtReminder(debt.id)
+    val launchIntent =
+      Intent(context, MainActivity::class.java).apply {
+        flags =
+          Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP
+        putExtra(MainActivity.EXTRA_OPEN_ROUTE, "debts")
+      }
+    val contentPendingIntent =
+      PendingIntent.getActivity(
+        context,
+        340_000 + (abs(debt.id) % 15_000L).toInt(),
+        launchIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+
+    val markPaidIntent =
+      Intent(context, DebtReminderActionReceiver::class.java).apply {
+        action = DebtReminderActionReceiver.ACTION_MARK_DEBT_PAID
+        putExtra(DebtReminderActionReceiver.EXTRA_DEBT_ID, debt.id)
+        putExtra(DebtReminderActionReceiver.EXTRA_NOTIFICATION_ID, notifId)
+      }
+    val markPaidPendingIntent =
+      PendingIntent.getBroadcast(
+        context,
+        360_000 + (abs(debt.id) % 15_000L).toInt(),
+        markPaidIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+
+    val snoozeIntent =
+      Intent(context, DebtReminderActionReceiver::class.java).apply {
+        action = DebtReminderActionReceiver.ACTION_SNOOZE_DEBT_1D
+        putExtra(DebtReminderActionReceiver.EXTRA_DEBT_ID, debt.id)
+        putExtra(DebtReminderActionReceiver.EXTRA_NOTIFICATION_ID, notifId)
+      }
+    val snoozePendingIntent =
+      PendingIntent.getBroadcast(
+        context,
+        380_000 + (abs(debt.id) % 15_000L).toInt(),
+        snoozeIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+
+    val remStr = BengaliFormatters.formatTaka(remainingAmount, language = language)
+    val isLent = debt.debtType == DebtType.LENT
+    val dueLabel =
+      debt.dueDateIso?.let { BengaliFormatters.formatBengaliShortDate(it, language) }.orEmpty()
+    val title =
+      if (language == AppLanguage.ENGLISH) {
+        val kind = if (isLent) "Receive from ${debt.personName}" else "Pay ${debt.personName}"
+        if (isDueTodayOrOverdue) "Debt Due: $kind" else "Tomorrow Due: $kind"
+      } else {
+        val kind =
+          if (isLent) "${debt.personName} থেকে পাবেন"
+          else "${debt.personName}-কে দিতে হবে"
+        if (isDueTodayOrOverdue) "ধারের তারিখ হয়েছে: $kind" else "আগামীকাল তারিখ: $kind"
+      }
+    val body =
+      if (language == AppLanguage.ENGLISH) {
+        "Remaining $remStr" + if (dueLabel.isNotBlank()) " · Due $dueLabel" else ""
+      } else {
+        "বাকি $remStr" + if (dueLabel.isNotBlank()) " · তারিখ $dueLabel" else ""
+      }
+    val paidBtn = if (language == AppLanguage.ENGLISH) "Mark Paid" else "পরিশোধ হয়েছে"
+    val snoozeBtn = if (language == AppLanguage.ENGLISH) "1 day later" else "১ দিন পরে"
+    val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+    val notification =
+      NotificationCompat.Builder(context, CHANNEL_REMINDERS_ID)
+        .setSmallIcon(R.mipmap.ic_launcher)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setCategory(NotificationCompat.CATEGORY_REMINDER)
+        .setDefaults(NotificationCompat.DEFAULT_ALL)
+        .setSound(defaultSoundUri)
+        .setVibrate(REMINDER_VIBRATION_PATTERN)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .setAutoCancel(true)
+        .setContentIntent(contentPendingIntent)
+        .addAction(0, paidBtn, markPaidPendingIntent)
+        .addAction(0, snoozeBtn, snoozePendingIntent)
+        .build()
+
+    runCatching {
+      NotificationManagerCompat.from(context).notify(notifId, notification)
+    }
+  }
+
+  fun showShopLimitAlertNotification(
+    context: Context,
+    shop: ShopEntity,
+    owedAmount: Double,
+    limitAmount: Double,
+    thresholdPercent: Int,
+    language: AppLanguage,
+  ) {
+    if (!areNotificationsEnabled(context)) return
+    ensureChannel(context, language)
+
+    val notifId = notificationIdForShopLimit(shop.id, thresholdPercent)
+    val launchIntent =
+      Intent(context, MainActivity::class.java).apply {
+        flags =
+          Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP
+        putExtra(MainActivity.EXTRA_OPEN_ROUTE, "shops")
+      }
+    val pendingIntent =
+      PendingIntent.getActivity(
+        context,
+        420_000 + (abs(shop.id) % 10_000L).toInt(),
+        launchIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+
+    val owedStr = BengaliFormatters.formatTaka(owedAmount, language = language)
+    val limitStr = BengaliFormatters.formatTaka(limitAmount, language = language)
+    val title =
+      if (language == AppLanguage.ENGLISH) {
+        if (thresholdPercent >= 100) "${shop.name}: Credit limit exceeded!"
+        else "${shop.name}: 80% credit limit reached"
+      } else {
+        if (thresholdPercent >= 100) "${shop.name}: বাকির সীমা ছাড়িয়ে গেছে!"
+        else "${shop.name}: বাকির সীমার ৮০% পূর্ণ হয়েছে"
+      }
+    val body =
+      if (language == AppLanguage.ENGLISH) "Owed $owedStr / Limit $limitStr"
+      else "বাকি $owedStr / সীমা $limitStr"
+    val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+    val notification =
+      NotificationCompat.Builder(context, CHANNEL_REMINDERS_ID)
+        .setSmallIcon(R.mipmap.ic_launcher)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setCategory(NotificationCompat.CATEGORY_REMINDER)
+        .setDefaults(NotificationCompat.DEFAULT_ALL)
+        .setSound(defaultSoundUri)
+        .setVibrate(REMINDER_VIBRATION_PATTERN)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .setAutoCancel(true)
+        .setContentIntent(pendingIntent)
+        .build()
+
+    runCatching {
+      NotificationManagerCompat.from(context).notify(notifId, notification)
+    }
+  }
+
+  fun showShopDueNotification(
+    context: Context,
+    shop: ShopEntity,
+    owedAmount: Double,
+    isDueTodayOrOverdue: Boolean,
+    language: AppLanguage,
+  ) {
+    if (!areNotificationsEnabled(context)) return
+    ensureChannel(context, language)
+
+    val notifId = notificationIdForShopReminder(shop.id)
+    val launchIntent =
+      Intent(context, MainActivity::class.java).apply {
+        flags =
+          Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP
+        putExtra(MainActivity.EXTRA_OPEN_ROUTE, "shops")
+      }
+    val contentPendingIntent =
+      PendingIntent.getActivity(
+        context,
+        445_000 + (abs(shop.id) % 10_000L).toInt(),
+        launchIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+
+    val markPaidIntent =
+      Intent(context, ShopReminderActionReceiver::class.java).apply {
+        action = ShopReminderActionReceiver.ACTION_MARK_SHOP_PAID
+        putExtra(ShopReminderActionReceiver.EXTRA_SHOP_ID, shop.id)
+        putExtra(ShopReminderActionReceiver.EXTRA_NOTIFICATION_ID, notifId)
+      }
+    val markPaidPendingIntent =
+      PendingIntent.getBroadcast(
+        context,
+        465_000 + (abs(shop.id) % 10_000L).toInt(),
+        markPaidIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+
+    val snoozeIntent =
+      Intent(context, ShopReminderActionReceiver::class.java).apply {
+        action = ShopReminderActionReceiver.ACTION_SNOOZE_SHOP_1D
+        putExtra(ShopReminderActionReceiver.EXTRA_SHOP_ID, shop.id)
+        putExtra(ShopReminderActionReceiver.EXTRA_NOTIFICATION_ID, notifId)
+      }
+    val snoozePendingIntent =
+      PendingIntent.getBroadcast(
+        context,
+        475_000 + (abs(shop.id) % 10_000L).toInt(),
+        snoozeIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+
+    val owedStr = BengaliFormatters.formatTaka(owedAmount, language = language)
+    val dueLabel =
+      shop.dueDateIso?.let { BengaliFormatters.formatBengaliShortDate(it, language) }.orEmpty()
+    val title =
+      if (language == AppLanguage.ENGLISH) {
+        if (isDueTodayOrOverdue) "Shop Payment Due: ${shop.name}"
+        else "Tomorrow Due: ${shop.name}"
+      } else {
+        if (isDueTodayOrOverdue) "দোকানের বাকি শোধের তারিখ: ${shop.name}"
+        else "আগামীকাল দোকানের বাকি শোধ: ${shop.name}"
+      }
+    val body =
+      if (language == AppLanguage.ENGLISH) {
+        "Owed $owedStr" + if (dueLabel.isNotBlank()) " · Due $dueLabel" else ""
+      } else {
+        "বাকি $owedStr" + if (dueLabel.isNotBlank()) " · তারিখ $dueLabel" else ""
+      }
+    val paidBtn = if (language == AppLanguage.ENGLISH) "Paid" else "শোধ করেছি"
+    val snoozeBtn = if (language == AppLanguage.ENGLISH) "Remind later" else "পরে মনে করাও"
+    val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+    val notification =
+      NotificationCompat.Builder(context, CHANNEL_REMINDERS_ID)
+        .setSmallIcon(R.mipmap.ic_launcher)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setCategory(NotificationCompat.CATEGORY_REMINDER)
+        .setDefaults(NotificationCompat.DEFAULT_ALL)
+        .setSound(defaultSoundUri)
+        .setVibrate(REMINDER_VIBRATION_PATTERN)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .setAutoCancel(true)
+        .setContentIntent(contentPendingIntent)
+        .addAction(0, paidBtn, markPaidPendingIntent)
+        .addAction(0, snoozeBtn, snoozePendingIntent)
+        .build()
+
+    runCatching {
+      NotificationManagerCompat.from(context).notify(notifId, notification)
+    }
+  }
+
+  fun showAfterSalaryShopPayNotification(
+    context: Context,
+    totalOwed: Double,
+    cycleKey: String,
+    language: AppLanguage,
+  ) {
+    if (!areNotificationsEnabled(context)) return
+    ensureChannel(context, language)
+
+    val notifId = notificationIdForSalaryShopReminder()
+    val launchIntent =
+      Intent(context, MainActivity::class.java).apply {
+        flags =
+          Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP
+        putExtra(MainActivity.EXTRA_OPEN_ROUTE, "pay_shops")
+      }
+    val contentPendingIntent =
+      PendingIntent.getActivity(
+        context,
+        485_001,
+        launchIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+
+    val ackIntent =
+      Intent(context, ShopReminderActionReceiver::class.java).apply {
+        action = ShopReminderActionReceiver.ACTION_SALARY_SHOPS_ACK
+        putExtra(ShopReminderActionReceiver.EXTRA_CYCLE_KEY, cycleKey)
+        putExtra(ShopReminderActionReceiver.EXTRA_NOTIFICATION_ID, notifId)
+      }
+    val ackPendingIntent =
+      PendingIntent.getBroadcast(
+        context,
+        485_002,
+        ackIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+
+    val snoozeIntent =
+      Intent(context, ShopReminderActionReceiver::class.java).apply {
+        action = ShopReminderActionReceiver.ACTION_SALARY_SHOPS_SNOOZE_1D
+        putExtra(ShopReminderActionReceiver.EXTRA_NOTIFICATION_ID, notifId)
+      }
+    val snoozePendingIntent =
+      PendingIntent.getBroadcast(
+        context,
+        485_003,
+        snoozeIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+
+    val owedStr = BengaliFormatters.formatTaka(totalOwed, language = language)
+    val title =
+      if (language == AppLanguage.ENGLISH) "Got salary? Pay off shop credit"
+      else "বেতন পেয়েছেন? দোকানের বাকি শোধ করুন"
+    val body =
+      if (language == AppLanguage.ENGLISH) "Total shop credit owed: $owedStr"
+      else "দোকানগুলোতে মোট বাকি $owedStr"
+    val paidBtn = if (language == AppLanguage.ENGLISH) "Done" else "শোধ করেছি"
+    val snoozeBtn = if (language == AppLanguage.ENGLISH) "Remind later" else "পরে মনে করাও"
+    val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+    val notification =
+      NotificationCompat.Builder(context, CHANNEL_REMINDERS_ID)
+        .setSmallIcon(R.mipmap.ic_launcher)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setCategory(NotificationCompat.CATEGORY_REMINDER)
+        .setDefaults(NotificationCompat.DEFAULT_ALL)
+        .setSound(defaultSoundUri)
+        .setVibrate(REMINDER_VIBRATION_PATTERN)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .setAutoCancel(true)
+        .setContentIntent(contentPendingIntent)
+        .addAction(0, paidBtn, ackPendingIntent)
+        .addAction(0, snoozeBtn, snoozePendingIntent)
         .build()
 
     runCatching {

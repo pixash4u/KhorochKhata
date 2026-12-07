@@ -68,7 +68,12 @@ import kotlinx.coroutines.withContext
 fun MonthlyPdfDialog(
   initialYearMonth: String,
   pdfState: PdfReportUiState,
-  onGeneratePdf: (yearMonth: String, includeFullList: Boolean, includeReceiptPhotos: Boolean) -> Unit,
+  onGeneratePdf: (
+    yearMonth: String,
+    includeFullList: Boolean,
+    includeReceiptPhotos: Boolean,
+    includeAmarTakaSummary: Boolean,
+  ) -> Unit,
   onResetState: () -> Unit,
   onSuppressNextAutoLock: () -> Unit,
   onNotifyMessage: (String) -> Unit,
@@ -86,6 +91,7 @@ fun MonthlyPdfDialog(
   var selectedMonth by remember(initialYearMonth) { mutableStateOf(initialYearMonth) }
   var includeFullList by remember { mutableStateOf(true) }
   var includeReceiptPhotos by remember { mutableStateOf(false) }
+  var includeAmarTakaSummary by remember { mutableStateOf(true) }
 
   val readyFile = (pdfState as? PdfReportUiState.Ready)?.result?.file
   val readyFileName = (pdfState as? PdfReportUiState.Ready)?.result?.fileName ?: "KhorochKhata.pdf"
@@ -266,13 +272,41 @@ fun MonthlyPdfDialog(
                 modifier = Modifier.testTag("pdf_include_receipts_switch"),
               )
             }
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Text(
+                text = strings.includeAmarTakaPdfLabel,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+              )
+              Switch(
+                checked = includeAmarTakaSummary,
+                onCheckedChange = {
+                  includeAmarTakaSummary = it
+                  if (pdfState !is PdfReportUiState.Idle) onResetState()
+                },
+                enabled = pdfState !is PdfReportUiState.Generating,
+                modifier = Modifier.testTag("pdf_include_amar_taka_switch"),
+              )
+            }
           }
         }
 
         when (pdfState) {
           is PdfReportUiState.Idle -> {
             Button(
-              onClick = { onGeneratePdf(selectedMonth, includeFullList, includeReceiptPhotos) },
+              onClick = {
+                onGeneratePdf(
+                  selectedMonth,
+                  includeFullList,
+                  includeReceiptPhotos,
+                  includeAmarTakaSummary,
+                )
+              },
               modifier = Modifier.fillMaxWidth().height(48.dp).testTag("generate_pdf_button"),
               shape = RoundedCornerShape(14.dp),
             ) {
@@ -302,7 +336,14 @@ fun MonthlyPdfDialog(
               color = MaterialTheme.colorScheme.error,
             )
             Button(
-              onClick = { onGeneratePdf(selectedMonth, includeFullList, includeReceiptPhotos) },
+              onClick = {
+                onGeneratePdf(
+                  selectedMonth,
+                  includeFullList,
+                  includeReceiptPhotos,
+                  includeAmarTakaSummary,
+                )
+              },
               modifier = Modifier.fillMaxWidth().height(48.dp).testTag("retry_pdf_button"),
               shape = RoundedCornerShape(14.dp),
             ) {
@@ -655,10 +696,10 @@ fun YearlyPdfDialog(
   }
 }
 
-private fun pdfContentUri(context: Context, file: File): Uri =
+internal fun pdfContentUri(context: Context, file: File): Uri =
   FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
 
-private fun shareGeneratedPdf(context: Context, file: File, chooserTitle: String) {
+internal fun shareGeneratedPdf(context: Context, file: File, chooserTitle: String) {
   runCatching {
     val uri = pdfContentUri(context, file)
     val intent =
@@ -671,7 +712,7 @@ private fun shareGeneratedPdf(context: Context, file: File, chooserTitle: String
   }
 }
 
-private fun openGeneratedPdf(context: Context, file: File): Boolean {
+internal fun openGeneratedPdf(context: Context, file: File): Boolean {
   return runCatching {
       val uri = pdfContentUri(context, file)
       val intent =
@@ -685,7 +726,7 @@ private fun openGeneratedPdf(context: Context, file: File): Boolean {
     .getOrDefault(false)
 }
 
-private fun savePdfToDownloadsMediaStore(
+internal fun savePdfToDownloadsMediaStore(
   context: Context,
   sourceFile: File,
   displayName: String,
